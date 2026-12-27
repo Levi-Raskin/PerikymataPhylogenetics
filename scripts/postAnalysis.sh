@@ -1,64 +1,45 @@
 #!/bin/bash
+set -euo pipefail
 
-RESULTS=/Users/levir/Documents/GitHub/PerikymataPhylogenetics/results/withGibbs_MCMC
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/analysis_config.sh"
+RSCRIPTS="$SCRIPT_DIR/cmd_line_rscripts"
 
-# calculate Rank-Normalized R hat
-Rscript cmd_line_rscripts/mcmc_convergence.R \
-    $RESULTS/lc/gelmanRubin/out \
-    $RESULTS/lc/lc_dec3_10_ess_gelman_rubin.RDS
+if ! command -v Rscript > /dev/null; then
+    echo "Rscript not found on PATH" >&2
+    exit 1
+fi
+Rscript -e 'for (p in c("data.table", "posterior")) if (!requireNamespace(p, quietly = TRUE)) { cat("Missing R package:", p, "\n"); quit(status = 1) }'
 
-Rscript cmd_line_rscripts/mcmc_convergence.R \
-    $RESULTS/ui2/gelmanRubin/out \
-    $RESULTS/ui2/ui2_dec3_10_ess_gelman_rubin.RDS
+for entry in "${DATASETS[@]}"; do
+    IFS='|' read -r sub csv stem vcv_rds gr_rds pp <<< "$entry"
 
-# wrangling data
-Rscript cmd_line_rscripts/data_wrangling.R \
-    $RESULTS/lc/lc_dec3_10.tsv \
-    $RESULTS/lc/lc_dec3_10_vcv_extracted.RDS
+    traces=()
+    for i in $(seq 1 "$NCHAINS"); do
+        t="$(chain_trace "$sub" "$stem" "$i")"
+        if [ ! -f "$t" ]; then
+            echo "Missing chain $i of $stem: $t" >&2
+            exit 1
+        fi
+        traces+=("$t")
+    done
 
-Rscript cmd_line_rscripts/data_wrangling.R \
-    $RESULTS/lc/lc_dec3_10_no_hominin.tsv \
-    $RESULTS/lc/lc_dec3_10_no_hominin_vcv_extracted.RDS
+    echo "=== $stem: pooling ${#traces[@]} chains ==="
 
-Rscript cmd_line_rscripts/data_wrangling.R \
-    $RESULTS/ui2/ui2_dec3_10_no_pongo.tsv \
-    $RESULTS/ui2/ui2_dec3_10_no_pongo_vcv_extracted.RDS
-    
-# fit IW to VCV posterior distributions
-Rscript cmd_line_rscripts/posterior_fits.R \
-    $RESULTS/lc/lc_dec3_10_vcv_extracted.RDS \
-    $RESULTS/lc/lc_dec3_10_posterior_fits.RDS
+    Rscript "$RSCRIPTS/mcmc_convergence.R" "$RESULTS/$sub/$gr_rds" "${traces[@]}"
 
-Rscript cmd_line_rscripts/posterior_fits.R \
-    $RESULTS/lc/lc_dec3_10_no_hominin_vcv_extracted.RDS \
-    $RESULTS/lc/lc_dec3_10_no_hominin_posterior_fits.RDS
+    Rscript "$RSCRIPTS/data_wrangling.R" "$RESULTS/$sub/$vcv_rds" "${traces[@]}"
 
-Rscript cmd_line_rscripts/posterior_fits.R \
-    $RESULTS/ui2/ui2_dec3_10_no_pongo_vcv_extracted.RDS \
-    $RESULTS/ui2/ui2_dec3_10_no_pongo_posterior_fits.RDS
+    Rscript "$RSCRIPTS/eigenvalue_contraction.R" "$RESULTS/$sub/${stem}_eigenvalue_contraction" "${traces[@]}"
 
-# posterior predictive draws 
-Rscript cmd_line_rscripts/posterior_pred_draws.R \
-    $RESULTS/lc/lc_dec3_10.tsv \
-    $RESULTS/lc/posteriorPredictive/
+    Rscript "$RSCRIPTS/prior_posterior_overlays.R" "$RESULTS/$sub/${stem}_omega" "${traces[@]}"
 
-Rscript cmd_line_rscripts/posterior_pred_draws_ui2.R \
-    $RESULTS/ui2/ui2_dec3_10_no_pongo.tsv \
-    $RESULTS/ui2/posteriorPredictive/
+    case "$stem" in
+        *species_means) ;;
+        *) Rscript "$RSCRIPTS/affine_invariant_distances.R" "$RESULTS/$sub/${stem}_affine_distance" "${traces[@]}" ;;
+    esac
 
-# species means analyses
-Rscript cmd_line_rscripts/data_wrangling.R \
-    $RESULTS/lc/lc_dec3_10_species_means.tsv\
-    $RESULTS/lc/lc_dec3_10_vcv_extracted_species_means.RDS
-
-Rscript cmd_line_rscripts/posterior_fits.R \
-    $RESULTS/lc/lc_dec3_10_vcv_extracted_species_means.RDS \
-    $RESULTS/lc/lc_dec3_10_posterior_fits_species_means.RDS
-
-Rscript cmd_line_rscripts/data_wrangling.R \
-    $RESULTS/ui2/ui2_dec3_10_species_means.tsv\
-    $RESULTS/ui2/ui2_dec3_10_no_pongo_vcv_extracted_species_means.RDS
-
-Rscript cmd_line_rscripts/posterior_fits.R \
-    $RESULTS/ui2/ui2_dec3_10_no_pongo_vcv_extracted_species_means.RDS \
-    $RESULTS/ui2/ui2_dec3_10_posterior_fits_species_means.RDS
+    if [ "$pp" = "yes" ]; then
+        Rscript "$RSCRIPTS/posterior_pred_draws.R" "$RESULTS/$sub/posteriorPredictive" "${traces[@]}"
+    fi
+done

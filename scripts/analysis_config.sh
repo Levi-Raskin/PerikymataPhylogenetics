@@ -1,0 +1,19 @@
+BURL_HOME="${BURL_HOME:-/home/levi_raskin/BURL}"
+BURL_BIN="${BURL_BIN:-$BURL_HOME/BURL/build/burl}"
+DATA="${DATA:-$BURL_HOME/data}"
+TREE="${TREE:-$DATA/tree.txt}"
+RESULTS="${RESULTS:-/space/s1/levi_raskin/BURL}"
+NCHAINS="${NCHAINS:-4}"
+export BURL_CORES="${BURL_CORES:-8}"
+
+# sub-directory | data file | output stem | vcv RDS | R-hat RDS | posterior predictive draws
+DATASETS=(
+    "lc|LCdec3_10.csv|lc_dec3_10|lc_dec3_10_vcv_extracted.RDS|lc_dec3_10_ess_gelman_rubin.RDS|yes"
+    "lc|LCdec3_10_no_hominin.csv|lc_dec3_10_no_hominin|lc_dec3_10_no_hominin_vcv_extracted.RDS|lc_dec3_10_no_hominin_ess_gelman_rubin.RDS|no"
+    "lc|LCdec3_10_species_means.csv|lc_dec3_10_species_means|lc_dec3_10_vcv_extracted_species_means.RDS|lc_dec3_10_species_means_ess_gelman_rubin.RDS|no"
+    "ui2|UI2dec3_10_no_pongo.csv|ui2_dec3_10_no_pongo|ui2_dec3_10_no_pongo_vcv_extracted.RDS|ui2_dec3_10_ess_gelman_rubin.RDS|yes"
+    "ui2|UI2dec3_10_no_pongo_species_means.csv|ui2_dec3_10_species_means|ui2_dec3_10_no_pongo_vcv_extracted_species_means.RDS|ui2_dec3_10_species_means_ess_gelman_rubin.RDS|no"
+)
+
+chain_trace () { echo "$RESULTS/$1/${2}_chain_${3}_Outfile.tsv"; }
+chain_log () { echo "$RESULTS/$1/${2}_chain_${3}_log.txt"; }

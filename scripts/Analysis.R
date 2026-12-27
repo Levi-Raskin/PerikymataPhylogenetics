@@ -12,43 +12,6 @@ library(tidyr)
 
 # functions ---------------------------------------------------------------
 
-calcKLDivergenceInverseWishart <- function(scalePost, dofPost, scalePrior, dofPrior){
-  p<- 8
-  V1 <- solve(scalePost)
-  V2 <- solve(scalePrior)
-  n1 <- dofPost
-  n2 <- dofPrior
-  term1 <- n2 * as.numeric(
-    determinant(V2, logarithm = TRUE)$modulus - 
-      determinant(V1, logarithm = TRUE)$modulus
-  )
-  term2 <- n1 * sum(diag(solve(V2) %*% V1))
-  term3 <- 2 * (CholWishart::lmvgamma(n2/2, p) - CholWishart::lmvgamma(n1/2, p))
-  term4 <- (n1 - n2) * CholWishart::mvdigamma(n1/2, p)
-  term5 <- -n1 * p
-  
-  result <- 0.5 * (term1 + term2 + term3 + term4 + term5)
-  return(as.numeric(result))
-}
-calcSymmetrizedKLDivergence <- function(posteriorFit1, posteriorFit2){
-  klforward <- calcKLDivergenceInverseWishart(
-    scalePost = posteriorFit1$scale,
-    dofPost = posteriorFit1$nu,
-    scalePrior = posteriorFit2$scale,
-    dofPrior = posteriorFit2$nu
-  )
-  klbackward <- calcKLDivergenceInverseWishart(
-    scalePost = posteriorFit2$scale,
-    dofPost = posteriorFit2$nu,
-    scalePrior = posteriorFit1$scale,
-    dofPrior = posteriorFit1$nu
-  )
-  
-  return(
-    round(klforward + klbackward, 2)
-  )
-}
-
 
 # read data ----------------------------------------------------------------
 #raw data
@@ -71,13 +34,6 @@ ui2_posterior <- ui2_posterior[round(0.1 * nrow(ui2_posterior)) : nrow(ui2_poste
 # ESS/GR
 lc_gr <- readRDS(paste0(input, "lc/lc_dec3_10_ess_gelman_rubin.RDS"))
 ui2_gr <- readRDS(paste0(input, "ui2/ui2_dec3_10_ess_gelman_rubin.RDS"))
-
-#posterior fits
-lc_posteriorFits <- readRDS(paste0(input, "lc/lc_dec3_10_posterior_fits.RDS"))
-lc_no_hominin_posteriorFits <- readRDS(paste0(input, "lc/lc_dec3_10_no_hominin_posterior_fits.RDS"))
-lc_species_means_posteriorFits <- readRDS(paste0(input, "lc/lc_dec3_10_posterior_fits_species_means.RDS"))
-ui2_posteriorFits <- readRDS(paste0(input, "ui2/ui2_dec3_10_no_pongo_posterior_fits.RDS"))
-ui2_species_means_posteriorFits <- readRDS(paste0(input, "ui2/ui2_dec3_10_posterior_fits_species_means.RDS"))
 
 #posterior predictive
 hs_preds <- readRDS(paste0(input, "lc/posteriorPredictive/hsPostPred.rds"))
@@ -164,119 +120,6 @@ ess[which(ess == min(ess))]
 
 mean(unlist(ui2_gr))
 max(unlist(ui2_gr))
-
-# KL divergence -------------------------------------------------
-convertLatexTable <- function(kl, postFits){
-  
-  order_vec <- c(
-    "evolutionary",
-    "Homo_sapiens",
-    "Neanderthal",
-    "Pan_paniscus",
-    "Pan_troglodytes",
-    "Gorilla_beringei",
-    "Gorilla_gorilla",
-    "Pongo_abelii",
-    "Pongo_pygmaeus"
-  )
-  
-  idx <- match(order_vec, names(kl))
-  
-  string <- ""
-  
-  for(i in seq_along(order_vec)){
-    
-    k <- idx[i]
-
-    kl_val <- if(!is.na(k)) round(kl[k], 2) else "-"
-    
-    pf_val <- "-"
-    if(!is.na(k) && !is.null(postFits[[k]]) && !is.null(postFits[[k]]$nu)){
-      pf_val <- round(postFits[[k]]$nu, 2)
-    }
-    
-    string <- paste0(
-      string,
-      kl_val, " (", pf_val, ")"
-    )
-    
-    if(i != length(order_vec)){
-      string <- paste0(string, " & ")
-    }
-  }
-  
-  print(order_vec)
-  print(string)
-}
-p <- 8
-
-#### Lower Canine ####
-
-### calc KL divergence
-priorDOF<- 10 # numtraits + 2; E[IW] = scale / (dof - p -1 )
-priorScale <- matrix(1e-6, p, p)
-diag(priorScale) <- 1.0
-
-res <- c()
-for(i in 1:length(lc_posteriorFits)){
-  res <- c(res, calcKLDivergenceInverseWishart(
-    scalePost = lc_posteriorFits[[i]]$scale,
-    dofPost = lc_posteriorFits[[i]]$nu,
-    scalePrior = priorScale,
-    dofPrior = priorDOF
-  ))
-}
-names(res) <- names(lc_posteriorFits)
-print(res)
-convertLatexTable(res, lc_posteriorFits)
-
-#### Lower Canine no hominins ####
-priorDOF<- 10 # numtraits + 2; E[IW] = scale / (dof - p -1 )
-priorScale <- matrix(1e-6, p, p)
-diag(priorScale) <- 1.0
-
-res <- c()
-for(i in 1:length(lc_no_hominin_posteriorFits)){
-  res <- c(res, calcKLDivergenceInverseWishart(
-    scalePost = lc_no_hominin_posteriorFits[[i]]$scale,
-    dofPost = lc_no_hominin_posteriorFits[[i]]$nu,
-    scalePrior = priorScale,
-    dofPrior = priorDOF
-  ))
-}
-names(res) <- names(lc_no_hominin_posteriorFits)
-print(res)
-convertLatexTable(res, lc_no_hominin_posteriorFits)
-
-#### Upper second incisor ####
-  
-### calc KL divergence
-priorDOF<- 10 # numtraits + 2; E[IW] = scale / (dof - p -1 )
-priorScale <- matrix(1e-6, p, p)
-diag(priorScale) <- 1.0
-
-res <- c()
-for(i in 1:length(ui2_posteriorFits)){
-  res <- c(res, calcKLDivergenceInverseWishart(
-    scalePost = ui2_posteriorFits[[i]]$scale,
-    dofPost = ui2_posteriorFits[[i]]$nu,
-    scalePrior = priorScale,
-    dofPrior = priorDOF
-  ))
-}
-names(res) <- names(ui2_posteriorFits)
-print(res)
-convertLatexTable(res, ui2_posteriorFits)
-
-#### symmetrized KL divergence ####
-
-calcSymmetrizedKLDivergence(lc_posteriorFits$Homo_sapiens, lc_posteriorFits$Neanderthal)
-calcSymmetrizedKLDivergence(lc_posteriorFits$Pan_troglodytes, lc_posteriorFits$Pan_paniscus)
-calcSymmetrizedKLDivergence(lc_posteriorFits$Gorilla_beringei, lc_posteriorFits$Gorilla_gorilla)
-calcSymmetrizedKLDivergence(lc_posteriorFits$Pongo_abelii, lc_posteriorFits$Pongo_pygmaeus)
-
-calcSymmetrizedKLDivergence(ui2_posteriorFits$Homo_sapiens, ui2_posteriorFits$Neanderthal)
-calcSymmetrizedKLDivergence(ui2_posteriorFits$Pan_troglodytes, ui2_posteriorFits$Pan_paniscus)
 
 # Rphylopars --------------------------------------------------------------
 
@@ -442,10 +285,6 @@ write.csv(results_hominins,    "/Users/levir/Documents/GitHub/PerikymataPhylogen
 write.csv(results_no_hominins, "/Users/levir/Documents/GitHub/PerikymataPhylogenetics/results/exhaustive_avg_no_hominins.csv", row.names = FALSE)
 write.csv(results_ui2, "/Users/levir/Documents/GitHub/PerikymataPhylogenetics/results/exhaustive_avg_ui2.csv", row.names = FALSE)
 
-
-# comparison against species means inference ----------------------------------------
-calcSymmetrizedKLDivergence(lc_posteriorFits$evolutionary, lc_species_means_posteriorFits$evolutionary)
-calcSymmetrizedKLDivergence(ui2_species_means_posteriorFits$evolutionary, ui2_posteriorFits$evolutionary)
 
 #### overlap % ####
 library(overlapping)
@@ -689,26 +528,6 @@ print(ui2_mean_uncertainty)
 matrix_to_latex(ui2_mean_uncertainty)
 
 
-
-# relationship of evo VCV to intra VCV ------------------------------------
-
-for(i in 2:length(lc_posteriorFits)){
-  print(names(lc_posteriorFits)[i])
-  print(calcSymmetrizedKLDivergence(lc_posteriorFits$evolutionary, lc_posteriorFits[[i]]))
-  print("======")
-}
-
-for(i in 2:length(lc_no_hominin_posteriorFits)){
-  print(names(lc_no_hominin_posteriorFits)[i])
-  print(calcSymmetrizedKLDivergence(lc_no_hominin_posteriorFits$evolutionary, lc_no_hominin_posteriorFits[[i]]))
-  print("======")
-}
-
-for(i in 2:length(ui2_posteriorFits)){
-  print(names(ui2_posteriorFits)[i])
-  print(calcSymmetrizedKLDivergence(ui2_posteriorFits$evolutionary, ui2_posteriorFits[[i]]))
-  print("======")
-}
 
 
 # Posterior predictive checks ---------------------------------------------
