@@ -12,7 +12,7 @@ fi
 Rscript -e 'for (p in c("data.table", "posterior")) if (!requireNamespace(p, quietly = TRUE)) { cat("Missing R package:", p, "\n"); quit(status = 1) }'
 
 for entry in "${DATASETS[@]}"; do
-    IFS='|' read -r sub csv stem vcv_rds gr_rds pp <<< "$entry"
+    IFS='|' read -r sub csv stem vcv_rds gr_rds pp flags <<< "$entry"
 
     traces=()
     for i in $(seq 1 "$NCHAINS"); do
@@ -43,3 +43,5 @@ for entry in "${DATASETS[@]}"; do
         Rscript "$RSCRIPTS/posterior_pred_draws.R" "$RESULTS/$sub/posteriorPredictive" "${traces[@]}"
     fi
 done
+
+Rscript "$RSCRIPTS/marginal_likelihood_summary.R" "$RESULTS" "$RESULTS/model_comparison/marginal_likelihood"
