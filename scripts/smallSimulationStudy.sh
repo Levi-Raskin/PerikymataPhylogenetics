@@ -24,7 +24,7 @@ samples="${N_SAMPLES:-2000}"
 read -ra model_truths <<< "${MODEL_TRUTHS:-tip shared}"
 read -ra model_ntips_list <<< "${MODEL_NTIPS_LIST:-8 16}"
 model_ntraits="${MODEL_NTRAITS:-4}"
-read -ra model_nobs_list <<< "${MODEL_NOBS_LIST:-3 8}"
+read -ra model_nobs_list <<< "${MODEL_NOBS_LIST:-4 8}"
 model_reps="${MODEL_REPS:-10}"
 nc_model="${NC_MODEL:-200000}"
 
