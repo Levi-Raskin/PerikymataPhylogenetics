@@ -9,7 +9,7 @@ if ! command -v Rscript > /dev/null; then
     echo "Rscript not found on PATH" >&2
     exit 1
 fi
-Rscript -e 'for (p in c("data.table", "posterior")) if (!requireNamespace(p, quietly = TRUE)) { cat("Missing R package:", p, "\n"); quit(status = 1) }'
+Rscript -e 'for (p in c("data.table", "posterior", "RiemBase")) if (!requireNamespace(p, quietly = TRUE)) { cat("Missing R package:", p, "\n"); quit(status = 1) }'
 
 for entry in "${DATASETS[@]}"; do
     IFS='|' read -r sub csv stem vcv_rds gr_rds pp flags <<< "$entry"

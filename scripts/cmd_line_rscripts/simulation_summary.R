@@ -5,6 +5,12 @@ if (length(args) != 2L) stop("usage: simulation_summary.R <simulation_study_dir>
 simDir <- args[1L]
 prefix <- args[2L]
 nBins <- 10L
+if (!requireNamespace("bayesplot", quietly = TRUE)) stop("the bayesplot package is required for the gamma uniformity test")
+source(file.path(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1L])), "burl_utils.R"))
+set.seed(burlSeed())
+alpha <- 0.05
+nGrid <- 200L
+zGrid <- seq_len(nGrid) / nGrid
 
 armOf <- function(tag) {
   arms <- c(shared_ = "shared", runk_ = "full", runk_shared_ = "shared")
@@ -75,11 +81,16 @@ groupOf <- function(label) {
   g <- sub("^t[0-9]+_omega$", "tip_omega", g)
   sub("^t[0-9]+_vcv_trace$", "tip_vcv_trace", g)
 }
-uniformP <- function(u) {
-  if (length(u) < 20L) return(c(ks = NA_real_, chisq = NA_real_))
-  ks <- suppressWarnings(ks.test(u, "punif", exact = FALSE)$p.value)
-  counts <- tabulate(pmin(floor(u * nBins) + 1L, nBins), nbins = nBins)
-  c(ks = ks, chisq = suppressWarnings(chisq.test(counts)$p.value))
+gammaStat <- function(u) {
+  N <- length(u)
+  r <- findInterval(zGrid, sort(u))
+  2 * min(pmin(pbinom(r, N, zGrid), pbinom(r - 1, N, zGrid, lower.tail = FALSE)))
+}
+gamma5Cache <- new.env()
+gamma5 <- function(N) {
+  key <- as.character(N)
+  if (is.null(gamma5Cache[[key]])) gamma5Cache[[key]] <- bayesplot:::adjust_gamma(N = N, L = 1, K = nGrid, prob = 1 - alpha)
+  gamma5Cache[[key]]
 }
 
 byParam <- list()
@@ -90,25 +101,24 @@ for (f in rankFiles) {
   cfg <- parseNameFull(sub("rank_uniform_test\\.csv$", "CoverageResults.txt", f))
   if (is.null(cfg)) next
   d <- fread(f)
-  d[, u := (rank + 0.5) / (L + 1)]
+  stopifnot(all(d$normalized_rank >= 0), all(d$normalized_rank <= 1))
+  d[, u := normalized_rank]
   d[, group := groupOf(parameter_label)]
-  per <- d[, {
-    p <- uniformP(u)
-    list(n = .N, mean_u = mean(u), sd_u = sd(u), ks_p = p[["ks"]], chisq_p = p[["chisq"]])
-  }, by = .(parameter_label, group)]
-  per[, ks_p_bh := p.adjust(ks_p, "BH")]
-  per[, chisq_p_bh := p.adjust(chisq_p, "BH")]
-  grp <- d[, {
-    p <- uniformP(u)
-    list(n = .N, mean_u = mean(u), sd_u = sd(u), ks_p = p[["ks"]], chisq_p = p[["chisq"]])
-  }, by = group]
+  per <- d[, list(n = .N, mean_u = mean(u), sd_u = sd(u), gamma = gammaStat(u)), by = .(parameter_label, group)]
+  per[, gamma_5 := vapply(n, gamma5, 0)]
+  per[, log_ratio := log(gamma / gamma_5)]
+  per[, reject := log_ratio < 0]
+  grp <- merge(d[, list(n = .N, mean_u = mean(u), sd_u = sd(u)), by = group],
+               per[, list(n_parameters = .N, n_rejected = sum(reject), min_log_ratio = min(log_ratio)), by = group], by = "group")
+  nRep <- length(unique(d$replicate_id))
   key <- sub("rank_uniform_test\\.csv$", "", basename(f))
   byParam[[key]] <- cbind(cfg[rep(1L, nrow(per)), ], as.data.frame(per), row.names = NULL)
   byGroup[[key]] <- cbind(cfg[rep(1L, nrow(grp)), ], as.data.frame(grp), row.names = NULL)
   byConfig[[key]] <- cbind(cfg, data.frame(
-    n_parameters = nrow(per), n_replicates = length(unique(d$replicate_id)),
-    n_flagged_ks = sum(per$ks_p_bh < 0.05, na.rm = TRUE), n_flagged_chisq = sum(per$chisq_p_bh < 0.05, na.rm = TRUE),
-    min_ks_p_bh = suppressWarnings(min(per$ks_p_bh, na.rm = TRUE)), min_chisq_p_bh = suppressWarnings(min(per$chisq_p_bh, na.rm = TRUE))))
+    n_parameters = nrow(per), n_replicates = nRep, gamma_5 = gamma5(nRep),
+    n_rejected = sum(per$reject), min_log_ratio = min(per$log_ratio)))
+  cat(sprintf("%s: gamma_5 = %.4e (N = %d, K = %d, prob = %.2f); %d / %d parameters reject uniformity at the %.0f%% level\n",
+              key, gamma5(nRep), nRep, nGrid, 1 - alpha, sum(per$reject), nrow(per), 100 * alpha))
   hists[[key]] <- d
 }
 if (length(byParam) > 0L) {
@@ -135,5 +145,5 @@ if (length(byParam) > 0L) {
 message("----------------------------------------")
 message("Coverage tables: ", paste0(prefix, "_coverage_table.csv"), " and ", paste0(prefix, "_coverage_long.csv"))
 if (length(byParam) > 0L) message("Rank-uniformity (SBC) tables: ", paste0(prefix, "_sbc_by_config.csv"), ", _sbc_by_group.csv, _sbc_by_parameter.csv")
-message("Normalised rank u = (rank + 0.5) / (L + 1); uniformity tested with Kolmogorov-Smirnov and a ", nBins, "-bin chi-square; p-values adjusted by Benjamini-Hochberg within each configuration")
+message("Normalised rank u = normalized_rank; uniformity tested per parameter with the gamma statistic (", nGrid, " evaluation points) against gamma_5 from bayesplot adjust_gamma at prob ", 1 - alpha, "; a parameter rejects uniformity when log(gamma / gamma_5) < 0")
 message("----------------------------------------")
