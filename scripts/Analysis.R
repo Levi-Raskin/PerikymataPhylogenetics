@@ -1,72 +1,6 @@
-library(bayesplot)
-library(coda)
-library(data.table)
-library(dplyr)
-library(ggplot2)
-library(MCMCpack)
-library(overlapping)
-library(parallel)
-library(RiemBase)
-library(stringr)
-library(tidyr)
-
-# functions ---------------------------------------------------------------
-
-
-# read data ----------------------------------------------------------------
-#raw data
-lc_data <- read.csv("/Users/levir/Documents/GitHub/PerikymataPhylogenetics/data/LCdec3_10.csv")
-ui2_data <- read.csv("/Users/levir/Documents/GitHub/PerikymataPhylogenetics/data/UI2dec3_10_no_pongo.csv")
-
-#posteriors
-input <- "/Users/levir/Documents/GitHub/PerikymataPhylogenetics/results/withGibbs_MCMC/"
-
-lc_posterior <- as.data.frame(fread(paste0(input, "lc/lc_dec3_10.tsv")))
-lc_posterior <- lc_posterior[round(0.1 * nrow(lc_posterior)) : nrow(lc_posterior), ] #apply burnin
-
-lc_posterior_no_hominin <- as.data.frame(fread(paste0(input, "lc/lc_dec3_10_no_hominin.tsv")))
-lc_posterior_no_hominin  <- lc_posterior_no_hominin[round(0.1 * nrow(lc_posterior_no_hominin)) : nrow(lc_posterior_no_hominin), ] #apply burnin
-
-ui2_posterior <- as.data.frame(fread(paste0(input, "ui2/ui2_dec3_10_no_pongo.tsv")))
-ui2_posterior <- ui2_posterior[round(0.1 * nrow(ui2_posterior)) : nrow(ui2_posterior), ] #apply burnin
-
-
-# ESS/GR
-lc_gr <- readRDS(paste0(input, "lc/lc_dec3_10_ess_gelman_rubin.RDS"))
-ui2_gr <- readRDS(paste0(input, "ui2/ui2_dec3_10_ess_gelman_rubin.RDS"))
-
-#posterior predictive
-hs_preds <- readRDS(paste0(input, "lc/posteriorPredictive/hsPostPred.rds"))
-ne_preds <- readRDS(paste0(input, "lc/posteriorPredictive/neanderthalPostPred.rds"))
-pp_preds <- readRDS(paste0(input, "lc/posteriorPredictive/panpaniscusPostPred.rds"))
-pt_preds <- readRDS(paste0(input, "lc/posteriorPredictive/pantroglodytesPostPred.rds"))
-gb_preds <- readRDS(paste0(input, "lc/posteriorPredictive/gorrillaberingeiPostPred.rds"))
-gg_preds <- readRDS(paste0(input, "lc/posteriorPredictive/gorillagorillaPostPred.rds"))
-pa_preds <- readRDS(paste0(input, "lc/posteriorPredictive/pongoabeliiPostPred.rds"))
-ppyg_preds <- readRDS(paste0(input, "lc/posteriorPredictive/pongopygmaeusPostPred.rds"))
-hs_preds_ui2 <- readRDS(paste0(input, "ui2/posteriorPredictive/hsPostPred.rds"))
-ne_preds_ui2 <- readRDS(paste0(input, "ui2/posteriorPredictive/neanderthalPostPred.rds"))
-pp_preds_ui2 <- readRDS(paste0(input, "ui2/posteriorPredictive/panpaniscusPostPred.rds"))
-pt_preds_ui2 <- readRDS(paste0(input, "ui2/posteriorPredictive/pantroglodytesPostPred.rds"))
-
-#phylopars results
-phyloparsRes <-readRDS(paste0(input, "lc/phylopars/lc_dec3_10_phylopars.rds"))
-
-#VCV lists
-lc_vcv_list <- readRDS(paste0(input, "lc/lc_dec3_10_vcv_extracted.RDS"))
-lc_vcv_list_no_hominins <- readRDS(paste0(input, "lc/lc_dec3_10_no_hominin_vcv_extracted.RDS"))
-ui2_vcv_list <- readRDS(paste0(input, "ui2/ui2_dec3_10_no_pongo_vcv_extracted.RDS"))
-lc_vcv_list_species_means <- readRDS(paste0(input, "lc/lc_dec3_10_vcv_extracted_species_means.RDS"))
-ui2_vcv_list_species_means <- readRDS(paste0(input, "ui2/ui2_dec3_10_no_pongo_vcv_extracted_species_means.RDS"))
-
-#Frechet variances
-lc_Frechet_Var <- readRDS(paste0(input, "lc/lc_vcv_frechet_var.RDS"))
-lc_Frechet_Var_nh <- readRDS(paste0(input, "lc/lc_vcv_frechet_var_no_hominin.RDS"))
-ui2_Frechet_Var <- readRDS(paste0(input, "ui2/ui2_vcv_frechet_var.RDS"))
+source("scripts/Setup.R")
 
 # Rank uniform test -------------------------------------------------------
-ranks  <- read.csv("/Users/levir/Documents/GitHub/PerikymataPhylogenetics/results/simulation_study/rank_uniform_test_tips_8_traits_8_nimp_0_nobs_2_reps_2500_rank_uniform_test.csv")
-
 n_reps <- n_distinct(ranks$replicate_id)
 alpha  <- 0.05
 stopifnot(all(table(ranks$parameter_label) == n_reps))
@@ -99,195 +33,32 @@ print(arrange(gam, log_ratio), n = Inf)
 cat(sprintf("\n%d / %d parameters reject uniformity at the %.0f%% level\n\n",
             sum(gam$reject), nrow(gam), 100 * alpha))
 
-# ESS/GR ------------------------------------------------------------------
-### ess LC
-mcmcObj <- mcmc(lc_posterior[,3:ncol(lc_posterior)]) #removes n, LnL
-ess <- effectiveSize(mcmcObj)
-print(ess)
-summary(ess)
-ess[which(ess == min(ess))]
-#GR
-mean(unlist(lc_gr))
-max(unlist(lc_gr))
 
 
-### ess UI2
-mcmcObj <- mcmc(ui2_posterior[,3:ncol(ui2_posterior)]) #removes n, LnL
-ess <- effectiveSize(mcmcObj)
-print(ess)
-summary(ess)
-ess[which(ess == min(ess))]
+# Frechet variance table --------------------------------------------------
+frechet_taxa <- c("Homo_sapiens", "Neanderthal", "Pan_paniscus", "Pan_troglodytes",
+                  "Gorilla_beringei", "Gorilla_gorilla", "Pongo_abelii", "Pongo_pygmaeus")
 
-mean(unlist(ui2_gr))
-max(unlist(ui2_gr))
-
-# Rphylopars --------------------------------------------------------------
-
-library(Rphylopars)
-dat <- read.csv("/Users/levir/Documents/GitHub/PerikymataPhylogenetics/data/LCdec3_10.csv")
-cn <- colnames(dat)
-cn[1] <- "species"
-colnames(dat) <- cn
-
-tree <- ape::read.tree(file = "/Users/levir/Documents/GitHub/PerikymataPhylogenetics/data/tree.txt")
-res <- phylopars(dat, tree)
-saveRDS(res, paste0(input, "lc/phylopars/lc_dec3_10_phylopars.rds"))
-
-phyloparsEvoVCV <- phyloparsRes$pars$phylocov
-phyloparsIntraVCV <- phyloparsRes$pars$phenocov
-
-#calculate Affine-Invariant Riemannian Metric (AIRM) distnace
-library(RiemBase)
-
-nearest_spd <- function(mat, tol = 1e-12) {
-  mat <- (mat + t(mat)) / 2
-  eig <- eigen(mat, symmetric = TRUE)
-  eig$values[eig$values <= 0] <- tol
-  eig$vectors %*% diag(eig$values) %*% t(eig$vectors)
+frechet_cells <- function(ct, matrices) {
+  v <- ct$frechet$post_frechet_sd[match(matrices, ct$frechet$matrix)]^2
+  ifelse(is.na(v), "-", sprintf("%.2f", v))
 }
 
-calcAIRMEvoVCV <- function(mat){
-  data_list <- riemfactory(list(mat, phyloparsEvoVCV), name = "spd")
-  return(rbase.pdist(data_list)[1,2])
-}
-calcAIRMIntraVCV <- function(mat){
-  data_list <- riemfactory(list(mat, phyloparsIntraVCV), name = "spd")
-  return(rbase.pdist(data_list)[1,2])
+frechet_row <- function(label, full, means) {
+  cells <- c(frechet_cells(full, "evolutionary"), frechet_cells(means, "evolutionary"),
+             frechet_cells(full, frechet_taxa))
+  paste0(label, " & ", paste(cells, collapse = " & "), " \\\\")
 }
 
-for(i in 1:length(lc_vcv_list)){
-  mat <- lc_vcv_list[[i]]
-  name <- names(lc_vcv_list)[i]
-  if(name=="evolutionary"){
-    res <- mclapply(
-      mat,
-      calcAIRMEvoVCV,
-      mc.cores = detectCores()-1
-    )
-  }else{
-    res <- mclapply(
-      mat,
-      calcAIRMIntraVCV,
-      mc.cores = detectCores()-1
-    )
-  }
-  saveRDS(res,
-          paste0(paste0(input, "lc/phylopars/",
-                 name,
-                 "_AIRM_distances.rds")))
-}
-
-# Exhaustive search through every modularity hypothesis -------------------
-lc_evolutionary <- lc_vcv_list$evolutionary
-lc_evolutionary_no_hominin <- lc_vcv_list_no_hominins$evolutionary
-ui2_evolutionary <- ui2_vcv_list$evolutionary
-
-library(evolqg)
-library(parallel)
-
-
-#### helper functions ####
-make_hypo_mat <- function(clustering, n = 8) {
-  mat <- matrix(0, n, n)
-  for (cluster in clustering) {
-    mat[cluster, cluster] <- 1
-  }
-  mat
-}
-enumerate_sequential_clusterings <- function(n, K) {
-  gaps <- 1:(n - 1)
-  cut_combos <- combn(gaps, K - 1, simplify = FALSE)
-  lapply(cut_combos, function(cuts) {
-    breaks <- c(0, cuts, n)
-    lapply(seq_len(K), function(k) (breaks[k] + 1):breaks[k + 1])
-  })
-}
-clustering_label <- function(clustering) {
-  paste(sapply(clustering, function(g) paste0(min(g), "-", max(g))), collapse = " | ")
-}
-
-
-#### run analysis ####
-n_traits <- 8
-all_clusterings <- unlist(
-  lapply(2:7, function(K) enumerate_sequential_clusterings(n_traits, K)),
-  recursive = FALSE
+cat(
+  frechet_row("C\\textsubscript{1}", lc_contraction, lc_contraction_sm),
+  "\\midrule",
+  frechet_row("I\\textsuperscript{2}", ui2_contraction, ui2_contraction_sm),
+  sep = "\n"
 )
 
-hypo_mats  <- lapply(all_clusterings, make_hypo_mat, n = n_traits)
-hypo_labels <- sapply(all_clusterings, clustering_label)
-hypo_K      <- sapply(all_clusterings, length)
+# Misc --------------------------------------------------------------------
 
-cat(sprintf("Total hypotheses to test: %d\n", length(hypo_mats)))
-
-calcAVG_ratio <- function(vcvList, permMat) {
-  results <- mclapply(vcvList,
-                      function(vcv) {
-                        cor_mat <- cov2cor(vcv)
-                        r <- CalcAVG(permMat, cor_mat)
-                        r[1] / r[2]
-                      },
-                      mc.cores = detectCores() - 1
-  )
-  results <- unlist(results)
-  list(
-    mean  = mean(results, trim = 0.005, na.rm = TRUE),
-    lower = quantile(results, 0.025,   na.rm = TRUE),
-    upper = quantile(results, 0.975,   na.rm = TRUE)
-  )
-}
-
-run_exhaustive_search <- function(vcvList, label = "dataset") {
-  cat(sprintf("\n=== Exhaustive sequential clustering search: %s ===\n", label))
-  
-  results <- vector("list", length(hypo_mats))
-  
-  for (i in seq_along(hypo_mats)) {
-    r <- calcAVG_ratio(vcvList, hypo_mats[[i]])
-    results[[i]] <- data.frame(
-      hypothesis = hypo_labels[i],
-      K          = hypo_K[i],
-      mean_avg   = r$mean,
-      lower_95   = r$lower,
-      upper_95   = r$upper,
-      stringsAsFactors = FALSE
-    )
-    if (i %% 10 == 0) cat(sprintf("  ... tested %d / %d\n", i, length(hypo_mats)))
-  }
-  
-  df <- do.call(rbind, results)
-  df <- df[order(-df$mean_avg), ]
-  rownames(df) <- NULL
-  df
-}
-
-results_hominins    <- run_exhaustive_search(lc_evolutionary,           "with hominins")
-results_no_hominins <- run_exhaustive_search(lc_evolutionary_no_hominin, "no hominins")
-results_ui2 <- run_exhaustive_search(ui2_evolutionary, "ui2")
-
-print_top <- function(df, n = 10, label = "") {
-  cat(sprintf("\nTop %d hypotheses — %s\n", n, label))
-  cat(sprintf("%-25s  %4s  %6s  %13s\n", "clustering", "K", "mean", "95% CI"))
-  cat(strrep("-", 60), "\n")
-  for (i in seq_len(min(n, nrow(df)))) {
-    cat(sprintf("%-25s  %4d  %6.3f  (%5.3f, %5.3f)\n",
-                df$hypothesis[i], df$K[i], df$mean_avg[i],
-                df$lower_95[i], df$upper_95[i]
-    ))
-  }
-}
-
-print_top(results_hominins,    n = 10, label = "with hominins")
-print_top(results_no_hominins, n = 10, label = "no hominins")
-print_top(results_ui2, n = 10, label = "ui2")
-
-write.csv(results_hominins,    "/Users/levir/Documents/GitHub/PerikymataPhylogenetics/results/exhaustive_avg_hominins.csv",    row.names = FALSE)
-write.csv(results_no_hominins, "/Users/levir/Documents/GitHub/PerikymataPhylogenetics/results/exhaustive_avg_no_hominins.csv", row.names = FALSE)
-write.csv(results_ui2, "/Users/levir/Documents/GitHub/PerikymataPhylogenetics/results/exhaustive_avg_ui2.csv", row.names = FALSE)
-
-
-#### overlap % ####
-library(overlapping)
 
 lc_posterior <- as.data.frame(fread(paste0(input, "/lc/lc_dec3_10.tsv")))
 lc_posterior <- lc_posterior[round(0.1 * nrow(lc_posterior)):nrow(lc_posterior), ]
@@ -363,113 +134,6 @@ matrix_to_latex <- function(mat) {
 
 matrix_to_latex(100*ov_matrix)
 matrix_to_latex(100*ov_matrix_ui2)
-
-#### mean SD diff ####
-sd_vec <- setNames(numeric(length(shared_cols)), shared_cols)
-
-for (col in shared_cols) {
-  sd_vec[col] <- var(lc_posterior[[col]]) - var(lc_posterior_species_means[[col]])
-}
-
-idx <- regmatches(shared_cols, regexpr("\\(\\d+,\\d+\\)", shared_cols))
-idx_mat <- do.call(rbind, strsplit(gsub("[()]", "", idx), ","))
-rows <- as.integer(idx_mat[, 1])
-cols <- as.integer(idx_mat[, 2])
-dim_size <- max(rows, cols) + 1  # 0-indexed
-
-sd_matrix <- matrix(NA, nrow = dim_size, ncol = dim_size)
-for (k in seq_along(shared_cols)) {
-  sd_matrix[rows[k] + 1, cols[k] + 1] <- sd_vec[shared_cols[k]]
-}
-
-sd_vec_ui2 <- setNames(numeric(length(shared_cols)), shared_cols)
-
-for (col in shared_cols) {
-  sd_vec_ui2[col] <- var(ui2_posterior[[col]]) - var(ui2_posterior_species_means[[col]])
-}
-
-idx <- regmatches(shared_cols, regexpr("\\(\\d+,\\d+\\)", shared_cols))
-idx_mat <- do.call(rbind, strsplit(gsub("[()]", "", idx), ","))
-rows <- as.integer(idx_mat[, 1])
-cols <- as.integer(idx_mat[, 2])
-dim_size <- max(rows, cols) + 1  # 0-indexed
-
-sd_matrix_ui2 <- matrix(NA, nrow = dim_size, ncol = dim_size)
-for (k in seq_along(shared_cols)) {
-  sd_matrix_ui2[rows[k] + 1, cols[k] + 1] <- sd_vec_ui2[shared_cols[k]]
-}
-
-mean_matrix <- matrix(NA, nrow = dim_size, ncol = dim_size)
-for (k in seq_along(shared_cols)) {
-  mean_matrix[rows[k] + 1, cols[k] + 1] <- bayestestR::map_estimate(lc_posterior[[shared_cols[k]]])$MAP_Estimate- bayestestR::map_estimate(lc_posterior_species_means[[shared_cols[k]]])$MAP_Estimate
-}
-
-mean_matrix_ui2 <- matrix(NA, nrow = dim_size, ncol = dim_size)
-for (k in seq_along(shared_cols)) {
-  mean_matrix_ui2[rows[k] + 1, cols[k] + 1] <- bayestestR::map_estimate(ui2_posterior[[shared_cols[k]]])$MAP_Estimate - bayestestR::map_estimate(ui2_posterior_species_means[[shared_cols[k]]])$MAP_Estimate
-}
-
-
-matrix_to_latex_mean_sd <- function(mat_mean, mat_sd) {
-  rows <- character(nrow(mat_mean))
-  for (i in seq_len(nrow(mat_mean))) {
-    cells <- paste0(round(mat_mean[i, ], 2), " (", round(mat_sd[i, ], 2), ")")
-    rows[i] <- paste0("& ", paste(cells, collapse = " & "), " \\\\")
-  }
-  cat(paste(rows, collapse = "\n"))
-}
-matrix_to_latex(mean_matrix)
-matrix_to_latex(mean_matrix_ui2)
-
-
-### Frechet Variance ####
-calculateFrechetVariance <- function(vcvList){
-  spd_data <- riemfactory(vcvList, name = "spd")
-  frechet_mean <- rbase.mean(spd_data)$x
-  geodesic_dists <- mclapply(lc_vcv_list$evolutionary, function(mat) {
-    pair <- riemfactory(list(mat, frechet_mean), name = "spd")
-    rbase.pdist(pair)[1, 2]
-  }, mc.cores = detectCores() - 1)
-  geodesic_dists <- unlist(geodesic_dists)
-  spread <- mean(geodesic_dists^2)
-  return(spread)
-}
-
-### LC
-lc_Frechet_Var <- vector(length = length(lc_vcv_list))
-names(lc_Frechet_Var) <- names(lc_vcv_list)
-for(i in 1:length(lc_vcv_list)){
-  lc_Frechet_Var[i] <- calculateFrechetVariance(lc_vcv_list[[i]])
-}
-lc_Frechet_Var
-saveRDS(lc_Frechet_Var, paste0(input, "lc/lc_vcv_frechet_var.RDS"))
-
-lc_Frechet_Var_nh <- vector(length = length(lc_vcv_list_no_hominins))
-names(lc_Frechet_Var_nh) <- names(lc_vcv_list_no_hominins)
-for(i in 1:length(lc_vcv_list_no_hominins)){
-  lc_Frechet_Var_nh[i] <- calculateFrechetVariance(lc_vcv_list_no_hominins[[i]])
-}
-lc_Frechet_Var_nh
-saveRDS(lc_Frechet_Var_nh, paste0(input, "lc/lc_vcv_frechet_var_no_hominin.RDS"))
-### UI2
-ui2_Frechet_Var <- vector(length = length(ui2_vcv_list))
-names(ui2_Frechet_Var) <- names(ui2_vcv_list)
-for(i in 1:length(ui2_vcv_list)){
-  ui2_Frechet_Var[i] <- calculateFrechetVariance(ui2_vcv_list[[i]])
-}
-ui2_Frechet_Var
-saveRDS(ui2_Frechet_Var, paste0(input, "ui2/ui2_vcv_frechet_var.RDS"))
-
-### species means Frechet
-print("LC evo")
-calculateFrechetVariance(lc_vcv_list$evolutionary)
-lc_vcv_list_sp_mean <- calculateFrechetVariance(lc_vcv_list_species_means$evolutionary)
-saveRDS(lc_vcv_list_sp_mean, paste0(input, "lc/lc_evo_vcv_frechet_var_species_mean.RDS"))
-
-print("UI2 evo")
-# calculateFrechetVariance(ui2_vcv_list$evolutionary)
-ui2_vcv_list_sp_mean <- calculateFrechetVariance(ui2_vcv_list_species_means$evolutionary)
-saveRDS(ui2_vcv_list_sp_mean, paste0(input, "ui2/ui2_evo_vcv_frechet_var_species_mean.RDS"))
 
 
 # Posterior mean uncertainty ----------------------------------------------

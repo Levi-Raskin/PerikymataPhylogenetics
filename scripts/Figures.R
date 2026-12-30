@@ -1,50 +1,10 @@
-library(ape)
-library(bayestestR)
-library(data.table)
-library(dplyr)
-library(latex2exp)
-library(MASS)
-library(ggridges)
-library(ggplot2)
-library(ggtree)
-library(gghalves)
-library(overlapping)
-library(parallel)
-library(patchwork)
-library(RColorBrewer)
-library(RiemBase)
-library(tidyr)
-library(tidyverse)
+source("scripts/Setup.R")
 
-library(conflicted)
-conflicts_prefer(dplyr::filter)
-conflicts_prefer(dplyr::select)
-conflicts_prefer(dplyr::summarise)
-conflicts_prefer(dplyr::mutate)
-
-input <- "/Users/levir/Documents/GitHub/PerikymataPhylogenetics/results/withGibbs_MCMC/"
-output <- "/Users/levir/Documents/GitHub/PerikymataPhylogenetics/figures/"
-
-lc_posterior <- as.data.frame(fread(paste0(input, "lc/lc_dec3_10.tsv")))
-lc_posterior <- lc_posterior[round(0.1 * nrow(lc_posterior)) : nrow(lc_posterior), ] #apply burnin
-
-# lc_posterior_no_hominin <- as.data.frame(fread(paste0(input, "lc/lc_dec3_10_no_hominin.tsv")))
-# lc_posterior_no_hominin  <- lc_posterior_no_hominin[round(0.1 * nrow(lc_posterior_no_hominin)) : nrow(lc_posterior_no_hominin), ] #apply burnin
-
-lc_posterior_species_means <- as.data.frame(fread(paste0(input, "lc/lc_dec3_10_species_means.tsv")))
-lc_posterior_species_means  <- lc_posterior_species_means[round(0.1 * nrow(lc_posterior_species_means)) : nrow(lc_posterior_species_means), ] #apply burnin
-
-ui2_posterior <- as.data.frame(fread(paste0(input, "ui2/ui2_dec3_10_no_pongo.tsv")))
-ui2_posterior <- ui2_posterior[round(0.1 * nrow(ui2_posterior)) : nrow(ui2_posterior), ] #apply burnin
-
-ui2_posterior_species_means <- as.data.frame(fread(paste0(input, "ui2/ui2_dec3_10_species_means.tsv")))
-ui2_posterior_species_means  <- ui2_posterior_species_means[round(0.1 * nrow(ui2_posterior_species_means)) : nrow(ui2_posterior_species_means), ] #apply burnin
-
+output <- "figures/"
 
 # modern human line drawing ---------------------------------------------------
-lcDat <- read.csv("Documents/GitHub/PerikymataPhylogenetics/data/LCdec3_10.csv")
 mh <- filter(
-  lcDat,
+  lc_data,
   genus == "Homo_sapiens"
 )
 
@@ -53,7 +13,7 @@ df_long <- mh %>%
   pivot_longer(
     cols = c(Decile.3, Decile.4, Decile.5, Decile.6,
              Decile.7, Decile.8, Decile.9,
-             `Buccal.decile.10..cervical.`),
+             Decile.10),
     names_to  = "decile",
     values_to = "value"
   ) %>%
@@ -66,7 +26,7 @@ df_long <- mh %>%
       decile == "Decile.7"                    ~ "Decile 7",
       decile == "Decile.8"                    ~ "Decile 8",
       decile == "Decile.9"                    ~ "Decile 9",
-      decile == "Buccal.decile.10..cervical." ~ "Decile 10"
+      decile == "Decile.10" ~ "Decile 10"
     )
   )
 df_long <- df_long %>%
@@ -87,12 +47,162 @@ p1 <- ggplot(df_long, aes(x = decile_num, y = value, group = id)) +
 p1
 ggsave(paste0(output, "homoData.svg"), plot = p1, width = 7, height = 6)
 
-# evo VCV, tree, tipmeans ---------------------------------------
 
-lc_vcv_list                <- readRDS(paste0(input, "lc/lc_dec3_10_vcv_extracted.RDS"))
-ui2_vcv_list                <- readRDS(paste0(input, "ui2/ui2_dec3_10_no_pongo_vcv_extracted.RDS"))
-lc_vcv_list_species_means   <- readRDS(paste0(input, "lc/lc_dec3_10_vcv_extracted_species_means.RDS"))
-ui2_vcv_list_species_means  <- readRDS(paste0(input, "ui2/ui2_dec3_10_no_pongo_vcv_extracted_species_means.RDS"))
+# Contraction figures ------------------------------------------------------
+
+tooth_labels <- c(lc = "C[1]", ui2 = "I^2")
+tooth_strip  <- c(lc = "bold(C[1])", ui2 = "bold(I^2)")
+
+pp_pal <- brewer.pal(8, "Paired")
+taxon_colors <- c(
+  "Evolutionary"     = "grey30",
+  "Modern humans"    = pp_pal[1],
+  "Neandertals"      = pp_pal[2],
+  "Pan paniscus"     = pp_pal[3],
+  "Pan troglodytes"  = pp_pal[4],
+  "Gorilla beringei" = pp_pal[5],
+  "Gorilla gorilla"  = pp_pal[6],
+  "Pongo abelii"     = pp_pal[7],
+  "Pongo pygmaeus"   = pp_pal[8]
+)
+
+tidy_taxon <- function(x) {
+  x <- gsub("_", " ", x)
+  x <- sub("^Homo sapiens$", "Modern humans", x)
+  x <- sub("^Neanderthals?$", "Neandertals", x)
+  sub("^evolutionary$", "Evolutionary", x)
+}
+
+plain_names <- c("Evolutionary", "Modern humans", "Neandertals")
+taxon_pm <- function(x) ifelse(x %in% plain_names, sprintf('"%s"', x), sprintf('italic("%s")', x))
+
+bar_lab <- function(what, who, tooth) {
+  sprintf('paste("%s, ", %s, ", ", %s)', what, taxon_pm(who), unname(tooth))
+}
+
+axis_lab <- function(k) parse(text = taxon_pm(sub(".*___", "", k)))
+
+add_key <- function(dat) {
+  ord <- dat %>% distinct(code, group, sort_value) %>% arrange(code, sort_value)
+  dat %>% mutate(key = factor(paste(code, group, sep = "___"), levels = paste(ord$code, ord$group, sep = "___")))
+}
+
+stat_levels <- c("min", "mean", "max")
+stat_alpha  <- c(min = 0.4, mean = 0.7, max = 1)
+
+contraction_theme <- theme_minimal(base_family = "Georgia") +
+  theme(
+    legend.position    = "none",
+    panel.grid.minor   = element_blank(),
+    panel.grid.major.x = element_blank(),
+    strip.text         = element_text(size = 12, face = "bold"),
+    axis.text.x        = element_text(angle = 45, hjust = 1)
+  )
+
+contraction_layers <- list(
+  facet_grid(. ~ tooth, scales = "free_x", space = "free_x", labeller = label_parsed),
+  scale_x_discrete(labels = axis_lab),
+  scale_fill_manual(values = taxon_colors, guide = "none"),
+  scale_y_continuous(breaks = seq(0, 1, 0.25)),
+  contraction_theme
+)
+
+bar_text <- function(...) {
+  geom_text(
+    aes(label = bar_label, y = pmax(value, 0) + 0.02),
+    angle = 90, hjust = 0, size = 2.4, family = "Georgia", color = "grey20", parse = TRUE, ...
+  )
+}
+
+### Eigenvalue contraction
+
+eig_long <- function(ct, tc) {
+  ct$eigen %>%
+    group_by(matrix) %>%
+    reframe(
+      stat  = factor(stat_levels, levels = stat_levels),
+      value = c(min(contraction), mean(contraction), max(contraction)),
+      eig   = c(eigenvalue[which.min(contraction)], NA, eigenvalue[which.max(contraction)])
+    ) %>%
+    mutate(
+      code  = tc,
+      tooth = factor(tooth_strip[[tc]], levels = tooth_strip),
+      group = tidy_taxon(matrix),
+      what  = ifelse(stat == "mean", "mean \u03bb", paste0("\u03bb", eig)),
+      bar_label = bar_lab(what, group, tooth_labels[[tc]])
+    ) %>%
+    group_by(group) %>%
+    mutate(sort_value = value[stat == "mean"]) %>%
+    ungroup()
+}
+
+eig_dat <- bind_rows(eig_long(lc_contraction, "lc"), eig_long(ui2_contraction, "ui2")) %>% add_key()
+
+frechet_dat <- bind_rows(
+  mutate(lc_contraction$frechet,  code = "lc"),
+  mutate(ui2_contraction$frechet, code = "ui2")
+) %>%
+  mutate(
+    tooth = factor(unname(tooth_strip[code]), levels = tooth_strip),
+    group = tidy_taxon(matrix),
+    value = frechet_contraction,
+    sort_value = frechet_contraction,
+    bar_label = bar_lab("Fr\u00e9chet", group, tooth_labels[code])
+  ) %>%
+  add_key()
+
+frechet_panel <- ggplot(frechet_dat, aes(x = key, y = value)) +
+  geom_col(aes(fill = group), color = "grey25", linewidth = 0.2, width = 0.7) +
+  bar_text() +
+  coord_cartesian(ylim = c(min(0, frechet_dat$value), max(frechet_dat$value) + 0.2)) +
+  labs(x = NULL, y = "Posterior contraction (Fr\u00e9chet variance)") +
+  contraction_layers
+
+eigen_panel <- ggplot(eig_dat, aes(x = key, y = value, group = stat)) +
+  geom_col(aes(fill = group, alpha = stat), color = "grey25", linewidth = 0.2,
+           position = position_dodge2(preserve = "single"), width = 0.9) +
+  bar_text(position = position_dodge2(width = 0.9, preserve = "single")) +
+  scale_alpha_manual(values = stat_alpha, name = NULL,
+                     guide = guide_legend(override.aes = list(fill = "grey30"))) +
+  coord_cartesian(ylim = c(min(0, eig_dat$value), max(eig_dat$value) + 0.2)) +
+  labs(x = NULL, y = "Posterior contraction (log eigenvalues)") +
+  contraction_layers +
+  theme(legend.position = "right")
+
+eigenContraction <- (frechet_panel + eigen_panel) + plot_layout(widths = c(1, 1.4))
+eigenContraction
+ggsave(paste0(output, "eigenvalueContraction.pdf"), 
+      plot = eigenContraction, width = 16, height = 7,
+      device = cairo_pdf)
+
+### Omega contraction
+omega_long <- function(om, tc) {
+  om %>%
+    filter(kind %in% c("evolutionary omega", "taxon omega")) %>%
+    transmute(
+      code  = tc,
+      tooth = factor(tooth_strip[[tc]], levels = tooth_strip),
+      group = ifelse(kind == "evolutionary omega", "Evolutionary", tidy_taxon(parameter)),
+      value = contraction,
+      sort_value = contraction,
+      bar_label = bar_lab("\u03c9", group, tooth_labels[[tc]])
+    )
+}
+
+omega_dat <- bind_rows(omega_long(lc_omega, "lc"), omega_long(ui2_omega, "ui2")) %>% add_key()
+
+omegaContraction <- ggplot(omega_dat, aes(x = key, y = value)) +
+  geom_col(aes(fill = group), color = "grey25", linewidth = 0.2, width = 0.7) +
+  bar_text() +
+  coord_cartesian(ylim = c(min(0, omega_dat$value), max(omega_dat$value) + 0.2)) +
+  labs(x = NULL, y = "Posterior contraction (\u03c9)") +
+  contraction_layers
+omegaContraction
+ggsave(paste0(output, "omegaContraction.pdf"), 
+       plot = omegaContraction, width = 12, height = 7,
+       device = cairo_pdf)
+
+# evo VCV, tree, tipmeans ---------------------------------------
 
 vcv_mean_estimate <- function(vcv_list) {
   data_list <- riemfactory(vcv_list, name = "spd")
