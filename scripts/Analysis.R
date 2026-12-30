@@ -57,6 +57,81 @@ cat(
   sep = "\n"
 )
 
+
+# Posterior predictive check ----------------------------------------------
+
+set.seed(5)
+
+n_reps      <- 10000
+trait_names <- setdiff(names(lc_data), "genus")
+trait_cols  <- gsub("\\.", " ", trait_names)
+n_traits    <- length(trait_names)
+
+postPredFiles <- c(
+  Homo_sapiens     = "hsPostPred.rds",
+  Neanderthal      = "neanderthalPostPred.rds",
+  Pan_paniscus     = "panpaniscusPostPred.rds",
+  Pan_troglodytes  = "pantroglodytesPostPred.rds",
+  Gorilla_beringei = "gorrillaberingeiPostPred.rds",
+  Gorilla_gorilla  = "gorillagorillaPostPred.rds",
+  Pongo_abelii     = "pongoabeliiPostPred.rds",
+  Pongo_pygmaeus   = "pongopygmaeusPostPred.rds"
+)
+
+replicate_stats <- function(tooth, obs) {
+  taxa <- setNames(unique(obs$genus), unique(obs$genus))
+  sims <- lapply(taxa, function(tx) {
+    draws <- as.matrix(readRDS(paste0(input, tooth, "/posteriorPredictive/", postPredFiles[[tx]]))[, trait_cols])
+    x <- as.matrix(obs[obs$genus == tx, trait_names])
+    stats <- t(vapply(seq_len(n_reps), function(r) {
+      y <- draws[sample(nrow(draws), nrow(x)), , drop = FALSE]
+      y[is.na(x)] <- NA
+      c(colMeans(y, na.rm = TRUE), apply(y, 2, sd, na.rm = TRUE))
+    }, numeric(2 * n_traits)))
+    list(means = `colnames<-`(stats[, 1:n_traits], trait_names),
+         sd    = `colnames<-`(stats[, n_traits + 1:n_traits], trait_names))
+  })
+  list(means = lapply(sims, `[[`, "means"), sd = lapply(sims, `[[`, "sd"))
+}
+
+ppc_pvalues <- function(ppc, obs) {
+  bind_rows(lapply(names(ppc$means), function(tx) {
+    x <- as.matrix(obs[obs$genus == tx, trait_names])
+    obs_stat <- list(mean = colMeans(x, na.rm = TRUE), sd = apply(x, 2, sd, na.rm = TRUE))
+    bind_rows(lapply(names(obs_stat), function(st) {
+      replicated <- if (st == "mean") ppc$means[[tx]] else ppc$sd[[tx]]
+      tibble(taxon = tx, trait = trait_names, statistic = st,
+             n_obs = colSums(!is.na(x)), observed = unname(obs_stat[[st]]),
+             p_value = colMeans(sweep(replicated, 2, obs_stat[[st]], ">=")))
+    }))
+  }))
+}
+
+report_ppc <- function(pv, label) {
+  evaluable <- filter(pv, !is.na(p_value))
+  flagged   <- filter(evaluable, p_value < 0.05 | p_value > 0.95)
+  cat(sprintf("\n%s: %d of %d p-values within [0.05, 0.95]\n", label,
+              nrow(evaluable) - nrow(flagged), nrow(evaluable)))
+  cat("not evaluable:\n");        print(as.data.frame(filter(pv, is.na(p_value))))
+  cat("outside [0.05, 0.95]:\n"); print(as.data.frame(flagged))
+}
+
+lc_ppc  <- replicate_stats("lc",  lc_data)
+ui2_ppc <- replicate_stats("ui2", ui2_data)
+
+saveRDS(lc_ppc$means,  paste0(input, "lc/lc_posterior_predictive_check_means.RDS"))
+saveRDS(lc_ppc$sd,     paste0(input, "lc/lc_posterior_predictive_check_sd.RDS"))
+saveRDS(ui2_ppc$means, paste0(input, "ui2/ui2_posterior_predictive_check_means.RDS"))
+saveRDS(ui2_ppc$sd,    paste0(input, "ui2/ui2_posterior_predictive_check_sd.RDS"))
+
+lc_ppc_pvalues  <- ppc_pvalues(lc_ppc,  lc_data)
+ui2_ppc_pvalues <- ppc_pvalues(ui2_ppc, ui2_data)
+write.csv(lc_ppc_pvalues,  paste0(input, "lc/lc_posterior_predictive_pvalues.csv"),  row.names = FALSE)
+write.csv(ui2_ppc_pvalues, paste0(input, "ui2/ui2_posterior_predictive_pvalues.csv"), row.names = FALSE)
+
+report_ppc(lc_ppc_pvalues,  "LC")
+report_ppc(ui2_ppc_pvalues, "UI2")
+
 # Misc --------------------------------------------------------------------
 
 
@@ -193,89 +268,6 @@ matrix_to_latex(ui2_mean_uncertainty)
 
 
 
-
-# Posterior predictive checks ---------------------------------------------
-taxon_map <- c(
-  "Homo_sapiens"        = "Modern human",
-  "Neanderthal"         = "Neandertal",
-  "Pan_paniscus"        = "Pan paniscus",
-  "Pan_troglodytes"     = "Pan troglodytes",
-  "Gorilla_beringei"    = "G. beringei",
-  "Gorilla_gorilla"     = "G. gorilla",
-  "Pongo_abelii"        = "Po. abelii",
-  "Pongo_pygmaeus"      = "Po. pygmaeus"
-)
-
-set.seed(5)
-
-n_samples <- 10000
-n_traits <- 8
-trait_labels <- paste0("Decile ", 3:10)
-
-get_posterior_predictive_summary <- function(posterior, species, n_traits, n_samples) {
-  
-  mean_cols <- paste0(species, "_mean_", 0:(n_traits - 1))
-  mu_samples <- as.matrix(posterior[, mean_cols])
-  
-  vcv_cols <- outer(0:(n_traits - 1), 0:(n_traits - 1),
-                    FUN = function(i, j) paste0(species, "_vcv_(", i, ",", j, ")"))
-  vcv_mat <- as.matrix(posterior[, as.vector(vcv_cols)])
-  
-  draw <- function(s) {
-    Sigma <- matrix(vcv_mat[s, ], nrow = n_traits, ncol = n_traits)
-    Sigma <- (Sigma + t(Sigma)) / 2
-    Sigma <- Sigma + diag(1e-6, n_traits)
-    res <- mvrnorm(n = 100, mu = mu_samples[s, ], Sigma = Sigma)
-    c(colMeans(res), apply(res, 2, sd))
-  }
-  
-  preds <- do.call(rbind, mclapply(1:n_samples, draw, mc.cores = detectCores() - 1))
-  
-  means_mat <- preds[, 1:n_traits]
-  sd_mat    <- preds[, (n_traits + 1):(2 * n_traits)]
-  
-  colnames(means_mat) <- trait_labels
-  colnames(sd_mat)    <- trait_labels
-  
-  return(list(means = means_mat, sd = sd_mat))
-}
-
-#select posterior samples
-lc_subset <- sample(1:nrow(lc_posterior), size = n_samples,replace = F)
-ui2_subset <- sample(1:nrow(ui2_posterior), size = n_samples,replace = F)
-
-### LC
-present_taxa <- names(taxon_map)[sapply(names(taxon_map), function(taxon) {
-  any(str_detect(names(lc_posterior[lc_subset, ]), paste0("^", taxon, "_mean_\\d+$")))
-})]
-taxon_map <- taxon_map[present_taxa]
-
-lc_mean_list <- list()
-lc_sd_list <- list()
-for(i in 1:length(taxon_map)){
-  lc_post_pred_check <- get_posterior_predictive_summary(lc_posterior[lc_subset, ], names(taxon_map)[i], n_traits, n_samples)
-  lc_mean_list[[names(taxon_map)[i]]] <- lc_post_pred_check$means
-  lc_sd_list[[names(taxon_map)[i]]] <- lc_post_pred_check$sd
-}
-saveRDS(lc_mean_list, paste0(input, "lc/lc_posterior_predictive_check_means.RDS"))
-saveRDS(lc_sd_list, paste0(input,  "lc/lc_posterior_predictive_check_sd.RDS"))
-
-
-### UI2
-present_taxa <- names(taxon_map)[sapply(names(taxon_map), function(taxon) {
-  any(str_detect(names(ui2_posterior[ui2_subset, ]), paste0("^", taxon, "_mean_\\d+$")))
-})]
-taxon_map <- taxon_map[present_taxa]
-
-ui2_mean_list <- list()
-ui2_sd_list <- list()
-for(i in 1:length(taxon_map)){
-  ui2_post_pred_check <- get_posterior_predictive_summary(ui2_posterior[ui2_subset, ], names(taxon_map)[i], n_traits, n_samples)
-  ui2_mean_list[[names(taxon_map)[i]]] <- ui2_post_pred_check$means
-  ui2_sd_list[[names(taxon_map)[i]]] <- ui2_post_pred_check$sd
-}
-saveRDS(ui2_mean_list, paste0(input, "ui2/ui2_posterior_predictive_check_means.RDS"))
-saveRDS(ui2_sd_list, paste0(input, "ui2/ui2_posterior_predictive_check_sd.RDS"))
 
 
 # Parse simulation study data ---------------------------------------------

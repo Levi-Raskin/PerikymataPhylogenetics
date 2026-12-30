@@ -49,8 +49,6 @@ ggsave(paste0(output, "homoData.svg"), plot = p1, width = 7, height = 6)
 
 
 # Contraction figures ------------------------------------------------------
-
-tooth_labels <- c(lc = "C[1]", ui2 = "I^2")
 tooth_strip  <- c(lc = "bold(C[1])", ui2 = "bold(I^2)")
 
 pp_pal <- brewer.pal(8, "Paired")
@@ -76,8 +74,9 @@ tidy_taxon <- function(x) {
 plain_names <- c("Evolutionary", "Modern humans", "Neandertals")
 taxon_pm <- function(x) ifelse(x %in% plain_names, sprintf('"%s"', x), sprintf('italic("%s")', x))
 
-bar_lab <- function(what, who, tooth) {
-  sprintf('paste("%s, ", %s, ", ", %s)', what, taxon_pm(who), unname(tooth))
+bar_lab <- function(what = NULL, who) {
+  taxon <- taxon_pm(who)
+  if (is.null(what)) taxon else sprintf('paste("%s, ", %s)', what, taxon)
 }
 
 axis_lab <- function(k) parse(text = taxon_pm(sub(".*___", "", k)))
@@ -110,7 +109,7 @@ contraction_layers <- list(
 bar_text <- function(...) {
   geom_text(
     aes(label = bar_label, y = pmax(value, 0) + 0.02),
-    angle = 90, hjust = 0, size = 2.4, family = "Georgia", color = "grey20", parse = TRUE, ...
+    angle = 90, hjust = 0, size = 3.2, family = "Georgia", color = "grey20", parse = TRUE, ...
   )
 }
 
@@ -121,15 +120,13 @@ eig_long <- function(ct, tc) {
     group_by(matrix) %>%
     reframe(
       stat  = factor(stat_levels, levels = stat_levels),
-      value = c(min(contraction), mean(contraction), max(contraction)),
-      eig   = c(eigenvalue[which.min(contraction)], NA, eigenvalue[which.max(contraction)])
+      value = c(min(contraction), mean(contraction), max(contraction))
     ) %>%
     mutate(
       code  = tc,
       tooth = factor(tooth_strip[[tc]], levels = tooth_strip),
       group = tidy_taxon(matrix),
-      what  = ifelse(stat == "mean", "mean \u03bb", paste0("\u03bb", eig)),
-      bar_label = bar_lab(what, group, tooth_labels[[tc]])
+      bar_label = bar_lab(as.character(stat), group)
     ) %>%
     group_by(group) %>%
     mutate(sort_value = value[stat == "mean"]) %>%
@@ -147,7 +144,7 @@ frechet_dat <- bind_rows(
     group = tidy_taxon(matrix),
     value = frechet_contraction,
     sort_value = frechet_contraction,
-    bar_label = bar_lab("Fr\u00e9chet", group, tooth_labels[code])
+    bar_label = bar_lab(who = group)
   ) %>%
   add_key()
 
@@ -164,16 +161,16 @@ eigen_panel <- ggplot(eig_dat, aes(x = key, y = value, group = stat)) +
   bar_text(position = position_dodge2(width = 0.9, preserve = "single")) +
   scale_alpha_manual(values = stat_alpha, name = NULL,
                      guide = guide_legend(override.aes = list(fill = "grey30"))) +
-  coord_cartesian(ylim = c(min(0, eig_dat$value), max(eig_dat$value) + 0.2)) +
+  coord_cartesian(ylim = c(min(0, eig_dat$value), max(eig_dat$value) + 0.3)) +
   labs(x = NULL, y = "Posterior contraction (log eigenvalues)") +
   contraction_layers +
-  theme(legend.position = "right")
+  theme(legend.position = "none")
 
 eigenContraction <- (frechet_panel + eigen_panel) + plot_layout(widths = c(1, 1.4))
 eigenContraction
 ggsave(paste0(output, "eigenvalueContraction.pdf"), 
-      plot = eigenContraction, width = 16, height = 7,
-      device = cairo_pdf)
+       plot = eigenContraction, width = 16, height = 7,
+       device = cairo_pdf)
 
 ### Omega contraction
 omega_long <- function(om, tc) {
@@ -185,7 +182,7 @@ omega_long <- function(om, tc) {
       group = ifelse(kind == "evolutionary omega", "Evolutionary", tidy_taxon(parameter)),
       value = contraction,
       sort_value = contraction,
-      bar_label = bar_lab("\u03c9", group, tooth_labels[[tc]])
+      bar_label = bar_lab(who = group)
     )
 }
 
@@ -201,6 +198,237 @@ omegaContraction
 ggsave(paste0(output, "omegaContraction.pdf"), 
        plot = omegaContraction, width = 12, height = 7,
        device = cairo_pdf)
+
+
+# posterior predictive check ----------------------------------------------
+lc_data <- read.csv("Documents/GitHub/PerikymataPhylogenetics/data/LCdec3_10.csv")
+ui2_data <- read.csv("Documents/GitHub/PerikymataPhylogenetics/data/UI2dec3_10_no_pongo.csv")
+
+plot_ppc <- function(ppc_means, ppc_sds, observed_data, species, bins = 200) {
+  library(patchwork)
+  
+  observed_data <- observed_data %>%
+    dplyr::rename(any_of(c("Decile.10" = "Buccal.decile.10..cervical.")))
+  decile_levels <- paste0("Decile.", 3:10)
+  decile_labels <- setNames(paste0("Decile ", 3:10), decile_levels)
+  
+  obs_sp <- observed_data %>%
+    filter(genus == species) %>%
+    summarise(across(starts_with("Decile."),
+                     list(mean = ~mean(.x, na.rm = TRUE),
+                          sd   = ~sd(.x,   na.rm = TRUE)))) %>%
+    pivot_longer(everything(),
+                 names_to  = c("decile", ".value"),
+                 names_pattern = "(Decile\\.\\d+)_(mean|sd)") %>%
+    mutate(decile = factor(decile, levels = decile_levels))
+  
+  ppc_means_long <- as.data.frame(ppc_means) %>%
+    setNames(decile_levels) %>%
+    pivot_longer(everything(), names_to = "decile", values_to = "value") %>%
+    mutate(decile = factor(decile, levels = decile_levels))
+  
+  ppc_sds_long <- as.data.frame(ppc_sds) %>%
+    setNames(decile_levels) %>%
+    pivot_longer(everything(), names_to = "decile", values_to = "value") %>%
+    mutate(decile = factor(decile, levels = decile_levels))
+  
+  obs_means <- obs_sp %>% transmute(decile, obs_value = mean)
+  obs_sds   <- obs_sp %>% transmute(decile, obs_value = sd)
+  
+  pval_means <- ppc_means_long %>%
+    left_join(obs_means, by = "decile") %>%
+    group_by(decile) %>%
+    summarise(pval = mean(value >= obs_value), .groups = "drop")
+  
+  pval_sds <- ppc_sds_long %>%
+    left_join(obs_sds, by = "decile") %>%
+    group_by(decile) %>%
+    summarise(pval = mean(value >= obs_value), .groups = "drop")
+  
+  mean_labels <- setNames(
+    paste0(decile_labels, "\np = ", round(pval_means$pval, 2)),
+    decile_levels
+  )
+  sd_labels <- setNames(
+    paste0(decile_labels, "\np = ", round(pval_sds$pval, 2)),
+    decile_levels
+  )
+  
+  species_label <- gsub("_", " ", species)
+  
+  p_mean <- ggplot(ppc_means_long, aes(x = value)) +
+    geom_histogram(bins = bins, color = NA, fill = "black") +
+    geom_vline(data = obs_means, aes(xintercept = obs_value),
+               color = "blue", linewidth = 0.8) +
+    facet_wrap(~ decile, nrow = 1, scales = "free",
+               labeller = labeller(decile = mean_labels)) +
+    scale_x_continuous(
+      breaks = function(x) {
+        brks <- scales::pretty_breaks(n = 4)(x)
+        brks[brks %% 1 == 0]
+      }
+    ) +
+    labs(x = "Posterior predictive mean", y = "Count",
+         title = bquote(italic(.(species_label)))) +
+    theme_minimal(base_family = "Georgia") +
+    theme(panel.grid.minor = element_blank())
+  
+  p_sd <- ggplot(ppc_sds_long, aes(x = value)) +
+    geom_histogram(bins = bins, color = NA, fill = "black") +
+    geom_vline(data = obs_sds, aes(xintercept = obs_value),
+               color = "blue", linewidth = 0.8) +
+    facet_wrap(~ decile, nrow = 1, scales = "free",
+               labeller = labeller(decile = sd_labels)) +
+    scale_x_continuous(
+      breaks = function(x) {
+        brks <- scales::pretty_breaks(n = 6)(x)
+        brks[brks %% 1 == 0]
+      }
+    ) +
+    labs(x = "Posterior predictive SD", y = "Count") +
+    theme_minimal(base_family = "Georgia") +
+    theme(panel.grid.minor = element_blank())
+  
+  p_mean / p_sd
+}
+
+calc_ppc_pvalues <- function(ppc_means, ppc_sds, observed_data, species) {
+  
+  observed_data <- observed_data %>%
+    rename(any_of(c("Decile.10" = "Buccal.decile.10..cervical.")))
+  decile_levels <- paste0("Decile.", 3:10)
+  
+  obs_sp <- observed_data %>%
+    filter(genus == species) %>%
+    summarise(across(starts_with("Decile."),
+                     list(mean = ~mean(.x, na.rm = TRUE),
+                          sd   = ~sd(.x,   na.rm = TRUE)))) %>%
+    pivot_longer(everything(),
+                 names_to  = c("decile", ".value"),
+                 names_pattern = "(Decile\\.\\d+)_(mean|sd)") %>%
+    mutate(decile = factor(decile, levels = decile_levels))
+  
+  obs_means <- obs_sp %>% transmute(decile, obs_value = mean)
+  obs_sds   <- obs_sp %>% transmute(decile, obs_value = sd)
+  
+  ppc_means_long <- as.data.frame(ppc_means) %>%
+    setNames(decile_levels) %>%
+    pivot_longer(everything(), names_to = "decile", values_to = "value") %>%
+    mutate(decile = factor(decile, levels = decile_levels))
+  
+  ppc_sds_long <- as.data.frame(ppc_sds) %>%
+    setNames(decile_levels) %>%
+    pivot_longer(everything(), names_to = "decile", values_to = "value") %>%
+    mutate(decile = factor(decile, levels = decile_levels))
+  
+  pval_means <- ppc_means_long %>%
+    left_join(obs_means, by = "decile") %>%
+    group_by(decile) %>%
+    summarise(pval = mean(value >= obs_value), .groups = "drop") %>%
+    pull(pval)
+  
+  pval_sds <- ppc_sds_long %>%
+    left_join(obs_sds, by = "decile") %>%
+    group_by(decile) %>%
+    summarise(pval = mean(value >= obs_value), .groups = "drop") %>%
+    pull(pval)
+  
+  result <- matrix(
+    c(pval_means, pval_sds),
+    nrow = 2, byrow = TRUE,
+    dimnames = list(
+      c("mean", "sd"),
+      decile_levels
+    )
+  )
+  
+  result
+}
+
+#LC
+lc_mean_list <- readRDS(paste0(input, "lc/lc_posterior_predictive_check_means.RDS"))
+lc_sd_list <- readRDS(paste0(input, "lc/lc_posterior_predictive_check_sd.RDS"))
+
+species<- c(
+  "Homo_sapiens",
+  "Neanderthal",
+  "Pan_paniscus",
+  "Pan_troglodytes",
+  "Gorilla_beringei",
+  "Gorilla_gorilla",
+  "Pongo_abelii",
+  "Pongo_pygmaeus"
+)
+
+total <- matrix(data = NA, nrow = 0, ncol = 9)
+for (i in species) {
+  p <- calc_ppc_pvalues(
+    ppc_means    = lc_mean_list[[i]],
+    ppc_sds      = lc_sd_list[[i]],
+    observed_data = lc_data,
+    species      = i
+  )
+  total <- rbind(total, cbind(c(i, i), p))
+  # total <- rbind(total, p)
+}
+total <- as.data.frame(total)
+
+
+for (i in species) {
+  p <- plot_ppc(
+    ppc_means    = lc_mean_list[[i]],
+    ppc_sds      = lc_sd_list[[i]],
+    observed_data = lc_data,
+    species      = i
+  )
+  print(p)
+  ggsave(
+    paste0(output, "/ppc/", i, ".pdf"),
+    plot   = p,
+    width  = 14, height = 6,
+    device = cairo_pdf
+  )
+}
+
+### UI2
+ui2_mean_list <- readRDS(paste0(input, "ui2/ui2_posterior_predictive_check_means.RDS"))
+ui2_sd_list <- readRDS(paste0(input, "ui2/ui2_posterior_predictive_check_sd.RDS"))
+
+species<- c(
+  "Homo_sapiens",
+  "Neanderthal",
+  "Pan_paniscus",
+  "Pan_troglodytes"
+)
+
+for (i in species) {
+  p <- plot_ppc(
+    ppc_means    = ui2_mean_list[[i]],
+    ppc_sds      = ui2_sd_list[[i]],
+    observed_data = ui2_data,
+    species      = i
+  )
+  print(p)
+  ggsave(
+    paste0(output, "/ppc/", i, "_ui2.pdf"),
+    plot   = p,
+    width  = 14, height = 6,
+    device = cairo_pdf
+  )
+}
+
+total <- matrix(data = NA, nrow = 0, ncol = 9)
+for (i in species) {
+  p <- calc_ppc_pvalues(
+    ppc_means    = ui2_mean_list[[i]],
+    ppc_sds      = ui2_sd_list[[i]],
+    observed_data = ui2_data,
+    species      = i
+  )
+  total <- rbind(total, cbind(c(i, i), p))
+}
+total
+
 
 # evo VCV, tree, tipmeans ---------------------------------------
 
@@ -846,235 +1074,6 @@ ggsave(
   device = cairo_pdf
 )
 
-
-# posterior predictive check ----------------------------------------------
-lc_data <- read.csv("Documents/GitHub/PerikymataPhylogenetics/data/LCdec3_10.csv")
-ui2_data <- read.csv("Documents/GitHub/PerikymataPhylogenetics/data/UI2dec3_10_no_pongo.csv")
-
-plot_ppc <- function(ppc_means, ppc_sds, observed_data, species, bins = 200) {
-  library(patchwork)
-  
-  observed_data <- observed_data %>%
-    dplyr::rename(any_of(c("Decile.10" = "Buccal.decile.10..cervical.")))
-  decile_levels <- paste0("Decile.", 3:10)
-  decile_labels <- setNames(paste0("Decile ", 3:10), decile_levels)
-  
-  obs_sp <- observed_data %>%
-    filter(genus == species) %>%
-    summarise(across(starts_with("Decile."),
-                     list(mean = ~mean(.x, na.rm = TRUE),
-                          sd   = ~sd(.x,   na.rm = TRUE)))) %>%
-    pivot_longer(everything(),
-                 names_to  = c("decile", ".value"),
-                 names_pattern = "(Decile\\.\\d+)_(mean|sd)") %>%
-    mutate(decile = factor(decile, levels = decile_levels))
-  
-  ppc_means_long <- as.data.frame(ppc_means) %>%
-    setNames(decile_levels) %>%
-    pivot_longer(everything(), names_to = "decile", values_to = "value") %>%
-    mutate(decile = factor(decile, levels = decile_levels))
-  
-  ppc_sds_long <- as.data.frame(ppc_sds) %>%
-    setNames(decile_levels) %>%
-    pivot_longer(everything(), names_to = "decile", values_to = "value") %>%
-    mutate(decile = factor(decile, levels = decile_levels))
-  
-  obs_means <- obs_sp %>% transmute(decile, obs_value = mean)
-  obs_sds   <- obs_sp %>% transmute(decile, obs_value = sd)
-  
-  pval_means <- ppc_means_long %>%
-    left_join(obs_means, by = "decile") %>%
-    group_by(decile) %>%
-    summarise(pval = mean(value >= obs_value), .groups = "drop")
-  
-  pval_sds <- ppc_sds_long %>%
-    left_join(obs_sds, by = "decile") %>%
-    group_by(decile) %>%
-    summarise(pval = mean(value >= obs_value), .groups = "drop")
-  
-  mean_labels <- setNames(
-    paste0(decile_labels, "\np = ", round(pval_means$pval, 2)),
-    decile_levels
-  )
-  sd_labels <- setNames(
-    paste0(decile_labels, "\np = ", round(pval_sds$pval, 2)),
-    decile_levels
-  )
-  
-  species_label <- gsub("_", " ", species)
-  
-  p_mean <- ggplot(ppc_means_long, aes(x = value)) +
-    geom_histogram(bins = bins, color = NA, fill = "black") +
-    geom_vline(data = obs_means, aes(xintercept = obs_value),
-               color = "blue", linewidth = 0.8) +
-    facet_wrap(~ decile, nrow = 1, scales = "free",
-               labeller = labeller(decile = mean_labels)) +
-    scale_x_continuous(
-      breaks = function(x) {
-        brks <- scales::pretty_breaks(n = 4)(x)
-        brks[brks %% 1 == 0]
-      }
-    ) +
-    labs(x = "Posterior predictive mean", y = "Count",
-         title = bquote(italic(.(species_label)))) +
-    theme_minimal(base_family = "Georgia") +
-    theme(panel.grid.minor = element_blank())
-  
-  p_sd <- ggplot(ppc_sds_long, aes(x = value)) +
-    geom_histogram(bins = bins, color = NA, fill = "black") +
-    geom_vline(data = obs_sds, aes(xintercept = obs_value),
-               color = "blue", linewidth = 0.8) +
-    facet_wrap(~ decile, nrow = 1, scales = "free",
-               labeller = labeller(decile = sd_labels)) +
-    scale_x_continuous(
-      breaks = function(x) {
-        brks <- scales::pretty_breaks(n = 6)(x)
-        brks[brks %% 1 == 0]
-      }
-    ) +
-    labs(x = "Posterior predictive SD", y = "Count") +
-    theme_minimal(base_family = "Georgia") +
-    theme(panel.grid.minor = element_blank())
-  
-  p_mean / p_sd
-}
-
-calc_ppc_pvalues <- function(ppc_means, ppc_sds, observed_data, species) {
-  
-  observed_data <- observed_data %>%
-    rename(any_of(c("Decile.10" = "Buccal.decile.10..cervical.")))
-  decile_levels <- paste0("Decile.", 3:10)
-  
-  obs_sp <- observed_data %>%
-    filter(genus == species) %>%
-    summarise(across(starts_with("Decile."),
-                     list(mean = ~mean(.x, na.rm = TRUE),
-                          sd   = ~sd(.x,   na.rm = TRUE)))) %>%
-    pivot_longer(everything(),
-                 names_to  = c("decile", ".value"),
-                 names_pattern = "(Decile\\.\\d+)_(mean|sd)") %>%
-    mutate(decile = factor(decile, levels = decile_levels))
-  
-  obs_means <- obs_sp %>% transmute(decile, obs_value = mean)
-  obs_sds   <- obs_sp %>% transmute(decile, obs_value = sd)
-  
-  ppc_means_long <- as.data.frame(ppc_means) %>%
-    setNames(decile_levels) %>%
-    pivot_longer(everything(), names_to = "decile", values_to = "value") %>%
-    mutate(decile = factor(decile, levels = decile_levels))
-  
-  ppc_sds_long <- as.data.frame(ppc_sds) %>%
-    setNames(decile_levels) %>%
-    pivot_longer(everything(), names_to = "decile", values_to = "value") %>%
-    mutate(decile = factor(decile, levels = decile_levels))
-  
-  pval_means <- ppc_means_long %>%
-    left_join(obs_means, by = "decile") %>%
-    group_by(decile) %>%
-    summarise(pval = mean(value >= obs_value), .groups = "drop") %>%
-    pull(pval)
-  
-  pval_sds <- ppc_sds_long %>%
-    left_join(obs_sds, by = "decile") %>%
-    group_by(decile) %>%
-    summarise(pval = mean(value >= obs_value), .groups = "drop") %>%
-    pull(pval)
-  
-  result <- matrix(
-    c(pval_means, pval_sds),
-    nrow = 2, byrow = TRUE,
-    dimnames = list(
-      c("mean", "sd"),
-      decile_levels
-    )
-  )
-  
-  result
-}
-
-#LC
-lc_mean_list <- readRDS(paste0(input, "lc/lc_posterior_predictive_check_means.RDS"))
-lc_sd_list <- readRDS(paste0(input, "lc/lc_posterior_predictive_check_sd.RDS"))
-
-species<- c(
-  "Homo_sapiens",
-  "Neanderthal",
-  "Pan_paniscus",
-  "Pan_troglodytes",
-  "Gorilla_beringei",
-  "Gorilla_gorilla",
-  "Pongo_abelii",
-  "Pongo_pygmaeus"
-)
-
-total <- matrix(data = NA, nrow = 0, ncol = 9)
-for (i in species) {
-  p <- calc_ppc_pvalues(
-    ppc_means    = lc_mean_list[[i]],
-    ppc_sds      = lc_sd_list[[i]],
-    observed_data = lc_data,
-    species      = i
-  )
-  total <- rbind(total, cbind(c(i, i), p))
-  # total <- rbind(total, p)
-}
-total <- as.data.frame(total)
-
-
-for (i in species) {
-  p <- plot_ppc(
-    ppc_means    = lc_mean_list[[i]],
-    ppc_sds      = lc_sd_list[[i]],
-    observed_data = lc_data,
-    species      = i
-  )
-  print(p)
-  ggsave(
-    paste0(output, "/ppc/", i, ".pdf"),
-    plot   = p,
-    width  = 14, height = 6,
-    device = cairo_pdf
-  )
-}
-
-### UI2
-ui2_mean_list <- readRDS(paste0(input, "ui2/ui2_posterior_predictive_check_means.RDS"))
-ui2_sd_list <- readRDS(paste0(input, "ui2/ui2_posterior_predictive_check_sd.RDS"))
-
-species<- c(
-  "Homo_sapiens",
-  "Neanderthal",
-  "Pan_paniscus",
-  "Pan_troglodytes"
-)
-
-for (i in species) {
-  p <- plot_ppc(
-    ppc_means    = ui2_mean_list[[i]],
-    ppc_sds      = ui2_sd_list[[i]],
-    observed_data = ui2_data,
-    species      = i
-  )
-  print(p)
-  ggsave(
-    paste0(output, "/ppc/", i, "_ui2.pdf"),
-    plot   = p,
-    width  = 14, height = 6,
-    device = cairo_pdf
-  )
-}
-
-total <- matrix(data = NA, nrow = 0, ncol = 9)
-for (i in species) {
-  p <- calc_ppc_pvalues(
-    ppc_means    = ui2_mean_list[[i]],
-    ppc_sds      = ui2_sd_list[[i]],
-    observed_data = ui2_data,
-    species      = i
-  )
-  total <- rbind(total, cbind(c(i, i), p))
-}
-total
 
 
 # simulation study figure -------------------------------------------------
