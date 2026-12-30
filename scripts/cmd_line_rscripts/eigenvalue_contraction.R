@@ -61,14 +61,14 @@ for (nm in names(vcvList)) {
     post_median = post$median, post_lo = post$lo, post_hi = post$hi,
     prior_median = pri$median, prior_lo = pri$lo, prior_hi = pri$hi,
     post_sd_log = post$sdLog, prior_sd_log = pri$sdLog,
-    contraction = post$sdLog / pri$sdLog,
+    contraction = 1 - (post$sdLog / pri$sdLog)^2,
     width_ratio = post$widthLog / pri$widthLog,
     n_post = length(vcvList[[nm]]), n_prior = nPrior,
     stringsAsFactors = FALSE
   )
   fsd <- frechetSd(vcvList[[nm]])
   fr[[nm]] <- data.frame(matrix = nm, prior = pk, post_frechet_sd = fsd, prior_frechet_sd = priorFrechet[[pk]],
-                         frechet_contraction = fsd / priorFrechet[[pk]],
+                         frechet_contraction = 1 - (fsd / priorFrechet[[pk]])^2,
                          n_post = length(vcvList[[nm]]), n_prior = nPrior, stringsAsFactors = FALSE)
   message("  ", nm)
 }
@@ -84,7 +84,7 @@ saveRDS(list(eigenvalues = eig, frechet = frechet, traits = traits, chains = fil
              prior = list(n = nPrior, df = nu, shapeGrid = priorShapeGrid)), paste0(prefix, ".RDS"))
 
 message("----------------------------------------")
-message("Contraction = SD(log eigenvalue | data) / SD(log eigenvalue | prior); eigenvalue 1 is the largest")
-message("Frechet contraction = Frechet SD (RiemBase rbase.mean, affine-invariant metric) of the posterior / Frechet SD of the prior")
+message("Contraction (Schad et al. 2021) = 1 - Var(log eigenvalue | data) / Var(log eigenvalue | prior); eigenvalue 1 is the largest; 1 is fully informed by the data, 0 is no learning")
+message("Frechet contraction = 1 - Frechet variance of the posterior / Frechet variance of the prior (RiemBase rbase.mean, affine-invariant metric; Frechet variance = mean squared distance to the Frechet mean)")
 message("Eigenvalue contraction finished for: ", paste(basename(files), collapse = ", "))
 message("----------------------------------------")

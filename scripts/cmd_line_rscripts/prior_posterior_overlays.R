@@ -47,7 +47,7 @@ for (col in omegaCols) {
     post_lo = qp[1L], post_median = qp[2L], post_hi = qp[3L],
     prior_lo = qr[1L], prior_median = qr[2L], prior_hi = qr[3L],
     post_sd_log = sd(log(post)), prior_sd_log = sd(log(pri)),
-    contraction = sd(log(post)) / sd(log(pri)),
+    contraction = 1 - var(log(post)) / var(log(pri)),
     overlap = overlap(post, pri),
     n_post = length(post), n_prior = nPrior, stringsAsFactors = FALSE)
 }
@@ -59,7 +59,7 @@ if (!is.null(predOmega)) {
     post_lo = qn[1L], post_median = qn[2L], post_hi = qn[3L],
     prior_lo = qr[1L], prior_median = qr[2L], prior_hi = qr[3L],
     post_sd_log = sd(log(predOmega)), prior_sd_log = sd(log(priorOmegaIntra)),
-    contraction = sd(log(predOmega)) / sd(log(priorOmegaIntra)),
+    contraction = 1 - var(log(predOmega)) / var(log(priorOmegaIntra)),
     overlap = overlap(predOmega, priorOmegaIntra),
     n_post = length(predOmega), n_prior = nPrior, stringsAsFactors = FALSE)
 }
@@ -78,7 +78,7 @@ if (!is.null(aPost)) {
     post_lo = qa[1L], post_median = qa[2L], post_hi = qa[3L],
     prior_lo = quantileSummary(priorA)[1L], prior_median = quantileSummary(priorA)[2L], prior_hi = quantileSummary(priorA)[3L],
     post_sd_log = sd(log(aPost)), prior_sd_log = sd(log(priorShapeGrid)),
-    contraction = sd(log(aPost)) / sd(log(priorShapeGrid)),
+    contraction = 1 - var(log(aPost)) / var(log(priorShapeGrid)),
     overlap = sum(pmin(mass, 1 / length(priorShapeGrid))),
     n_post = length(aPost), n_prior = length(priorShapeGrid), stringsAsFactors = FALSE)
   omegaTable <- rbind(summaryA, omegaTable)
@@ -134,6 +134,6 @@ if (length(taxCols) > 0L) {
 invisible(dev.off())
 
 message("----------------------------------------")
-message("Contraction here = SD(log parameter | data) / SD(log parameter | prior); overlap = shared probability mass of prior and posterior")
+message("Contraction (Schad et al. 2021) = 1 - Var(log parameter | data) / Var(log parameter | prior); 1 is fully informed by the data, 0 is no learning; overlap = shared probability mass of prior and posterior")
 message("Prior and posterior overlays written to ", paste0(prefix, "_overlays.pdf"))
 message("----------------------------------------")

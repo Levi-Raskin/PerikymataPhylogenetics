@@ -5,6 +5,10 @@ TREE="${TREE:-$DATA/tree.txt}"
 RESULTS="${RESULTS:-/space/s1/levi_raskin/BURL}"
 NCHAINS="${NCHAINS:-4}"
 export BURL_CORES="${BURL_CORES:-8}"
+cores="$(nproc 2>/dev/null || sysctl -n hw.ncpu)"
+MAX_JOBS="${MAX_JOBS:-$cores}"
+if [ "$MAX_JOBS" -gt "$cores" ]; then MAX_JOBS="$cores"; fi
+export MAX_JOBS
 
 # sub-directory | data file | output stem | vcv RDS | R-hat RDS | posterior predictive draws | extra BURL flags
 DATASETS=(
@@ -20,3 +24,4 @@ DATASETS=(
 
 chain_trace () { echo "$RESULTS/$1/${2}_chain_${3}_Outfile.tsv"; }
 chain_log () { echo "$RESULTS/$1/${2}_chain_${3}_log.txt"; }
+throttle () { while [ "$(jobs -rp | wc -l)" -ge "${1:-$MAX_JOBS}" ]; do wait -n 2>/dev/null || sleep 2; done; }

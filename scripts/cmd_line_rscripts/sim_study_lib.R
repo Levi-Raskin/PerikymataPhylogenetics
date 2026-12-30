@@ -55,13 +55,6 @@ truthSigmaEvo <- function(kind, d) {
     stop("unknown Sigma_evo truth: ", kind))
 }
 
-truthIntra <- function(kind, n, d) {
-  switch(kind,
-    shared = rep(list(0.5 * compoundSymmetry(d, 0.3)), n),
-    tip = lapply(seq_len(n), function(i) exp(rnorm(1L, log(0.5), 0.5)) * compoundSymmetry(d, runif(1L, 0, 0.8))),
-    stop("unknown intraspecific truth: ", kind))
-}
-
 modelIntra <- function(kind, n, d, a, s = 0.5) {
   nu <- d + 2
   lambda0 <- rWishart(1L, nu, (s / nu) * diag(d))[, , 1L]
@@ -79,7 +72,5 @@ simulateDataset <- function(sigmaEvo, intra, n, m) {
     data.frame(species = tree$names[i], y)
   }))
   names(raw) <- c("species", traits)
-  sampleMeans <- aggregate(raw[, traits, drop = FALSE], list(species = raw$species), mean)
-  sampleMeans <- sampleMeans[match(tree$names, sampleMeans$species), ]
-  list(newick = tree$newick, raw = raw, means = sampleMeans, traits = traits, tipMeans = means)
+  list(newick = tree$newick, raw = raw, traits = traits, tipMeans = means)
 }

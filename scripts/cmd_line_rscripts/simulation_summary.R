@@ -12,16 +12,12 @@ alpha <- 0.05
 nGrid <- 200L
 zGrid <- seq_len(nGrid) / nGrid
 
-armOf <- function(tag) {
-  arms <- c(shared_ = "shared", runk_ = "full", runk_shared_ = "shared")
-  if (tag == "") "full" else unname(arms[tag])
-}
-
 parseNameFull <- function(file) {
   b <- basename(file)
-  m <- regmatches(b, regexec("^simulated_((?:runk_shared_|runk_|shared_)?)([0-9]+)_tips_([0-9]+)_traits_([0-9]+)_nimp_([0-9]+)_nobs_([0-9]+)_reps_", b, perl = TRUE))[[1L]]
-  if (length(m) != 7L) return(NULL)
-  data.frame(arm = armOf(m[2L]), rank_test = grepl("^runk_", m[2L]),
+  m <- regmatches(b, regexec("^simulated_((?:runk_shared_|runk_)?)([0-9]+)_tips_([0-9]+)_traits_([0-9]+)_nimp_([0-9]+)_nobs_([0-9]+)_reps_(shared_)?", b, perl = TRUE))[[1L]]
+  if (length(m) != 8L) return(NULL)
+  data.frame(arm = if (grepl("shared", m[2L]) || m[8L] == "shared_") "shared" else "full", rank_test = grepl("^runk_", m[2L]),
+             truth = if (m[2L] == "runk_shared_") "shared" else "tip-specific",
              ntips = as.integer(m[3L]), ntraits = as.integer(m[4L]), nimp = as.integer(m[5L]), nobs = as.integer(m[6L]),
              stringsAsFactors = FALSE)
 }
@@ -59,21 +55,33 @@ for (f in covFiles) {
 if (length(covRows) == 0L) stop("no coverage result files found in ", simDir)
 coverage <- do.call(rbind, covRows)
 rownames(coverage) <- NULL
-coverage <- coverage[order(coverage$arm, coverage$rank_test, coverage$ntips, coverage$ntraits, coverage$nimp, coverage$nobs, coverage$quantity), ]
+coverage <- coverage[order(coverage$arm, coverage$rank_test, coverage$truth, coverage$ntips, coverage$ntraits, coverage$nimp, coverage$nobs, coverage$quantity), ]
 
 short <- c("Total coverage" = "total", "Evolutionary VCV coverage" = "evo_vcv", "Evolutionary VCV scale (omega)" = "evo_omega",
            "Tip VCV coverage" = "tip_vcv", "Tip VCV scale (omega_i)" = "tip_omega", "Shared VCV coverage" = "shared_vcv",
            "Shared VCV scale (omega_w)" = "shared_omega", "Tip mean coverage" = "tip_mean", "Missing data coverage" = "missing")
 coverage$short <- ifelse(coverage$quantity %in% names(short), short[coverage$quantity], coverage$quantity)
 
-keys <- c("arm", "rank_test", "ntips", "ntraits", "nimp", "nobs", "nreps")
+keys <- c("arm", "rank_test", "truth", "ntips", "ntraits", "nimp", "nobs", "nreps")
 wide <- reshape(coverage[, c(keys, "short", "proportion")], idvar = keys, timevar = "short", direction = "wide")
 names(wide) <- sub("^proportion\\.", "", names(wide))
-wide <- wide[order(wide$arm, wide$rank_test, wide$ntips, wide$ntraits, wide$nimp, wide$nobs), ]
+wide <- wide[order(wide$arm, wide$rank_test, wide$truth, wide$ntips, wide$ntraits, wide$nimp, wide$nobs), ]
 
 dir.create(dirname(prefix), recursive = TRUE, showWarnings = FALSE)
 write.csv(coverage[, c(keys, "quantity", "covered", "total", "proportion", "rep_mean", "rep_se")], paste0(prefix, "_coverage_long.csv"), row.names = FALSE)
 write.csv(wide, paste0(prefix, "_coverage_table.csv"), row.names = FALSE)
+
+pairKeys <- c("ntips", "ntraits", "nimp", "nobs", "nreps", "quantity", "short")
+cols <- c("proportion", "rep_mean", "rep_se")
+cov <- coverage[!coverage$rank_test, ]
+paired <- merge(cov[cov$arm == "full", c(pairKeys, cols)], cov[cov$arm == "shared", c(pairKeys, cols)], by = pairKeys, suffixes = c("_full", "_shared"))
+if (nrow(paired) > 0L) {
+  paired$loss_pooled <- paired$proportion_full - paired$proportion_shared
+  paired$loss_rep_mean <- paired$rep_mean_full - paired$rep_mean_shared
+  paired$loss_rep_se_upper_bound <- sqrt(paired$rep_se_full^2 + paired$rep_se_shared^2)
+  paired <- paired[order(paired$ntips, paired$ntraits, paired$nimp, paired$nobs, paired$quantity), ]
+  write.csv(paired, paste0(prefix, "_coverage_paired_loss.csv"), row.names = FALSE)
+}
 
 rankFiles <- list.files(simDir, pattern = "rank_uniform_test\\.csv$", full.names = TRUE)
 groupOf <- function(label) {
@@ -144,6 +152,7 @@ if (length(byParam) > 0L) {
 
 message("----------------------------------------")
 message("Coverage tables: ", paste0(prefix, "_coverage_table.csv"), " and ", paste0(prefix, "_coverage_long.csv"))
+if (nrow(paired) > 0L) message("Shared-VCV arm of the coverage study = the shared model fitted to the same taxon-specific data sets as the full model; loss = full minus shared coverage: ", paste0(prefix, "_coverage_paired_loss.csv"))
 if (length(byParam) > 0L) message("Rank-uniformity (SBC) tables: ", paste0(prefix, "_sbc_by_config.csv"), ", _sbc_by_group.csv, _sbc_by_parameter.csv")
 message("Normalised rank u = normalized_rank; uniformity tested per parameter with the gamma statistic (", nGrid, " evaluation points) against gamma_5 from bayesplot adjust_gamma at prob ", 1 - alpha, "; a parameter rejects uniformity when log(gamma / gamma_5) < 0")
 message("----------------------------------------")
