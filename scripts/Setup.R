@@ -56,6 +56,10 @@ ui2_ch   <- read_chains("ui2", "ui2_dec3_10_no_pongo")
 lc_posterior            <- lc_ch$pooled
 ui2_posterior           <- ui2_ch$pooled
 
+ui2_ch_shared   <- read_chains("ui2", "ui2_dec3_10_no_pongo_shared")
+ui2_posterior_shared <- ui2_ch_shared$pooled
+
+
 # ESS / Gelman-Rubin -------------------------------------------------------
 lc_gr   <- readRDS(paste0(input, "lc/lc_dec3_10_ess_gelman_rubin.RDS"))
 ui2_gr  <- readRDS(paste0(input, "ui2/ui2_dec3_10_ess_gelman_rubin.RDS"))
@@ -123,6 +127,108 @@ lc_vcv_list                <- readRDS(paste0(input, "lc/lc_dec3_10_vcv_extracted
 ui2_vcv_list               <- readRDS(paste0(input, "ui2/ui2_dec3_10_no_pongo_vcv_extracted.RDS"))
 lc_vcv_list_species_means  <- readRDS(paste0(input, "lc/lc_dec3_10_vcv_extracted_species_means.RDS"))
 ui2_vcv_list_species_means <- readRDS(paste0(input, "ui2/ui2_dec3_10_no_pongo_vcv_extracted_species_means.RDS"))
+
+airm_distance <- function(A, B) {
+  L <- t(chol(A))
+  M <- forwardsolve(L, B)
+  M <- t(forwardsolve(L, t(M)))
+  ev <- eigen((M + t(M)) / 2, symmetric = TRUE, only.values = TRUE)$values
+  sqrt(sum(log(pmax(ev, .Machine$double.xmin))^2))
+}
+
+airm_pairwise <- function(vcv_list, n_draws = 2000) {
+  n <- length(vcv_list[[1]])
+  keep <- unique(round(seq(1, n, length.out = min(n, n_draws))))
+  prs <- t(combn(names(vcv_list), 2))
+  bind_rows(lapply(seq_len(nrow(prs)), function(k) {
+    a <- vcv_list[[prs[k, 1]]]
+    b <- vcv_list[[prs[k, 2]]]
+    d <- vapply(keep, function(i) airm_distance(a[[i]], b[[i]]), numeric(1))
+    q <- quantile(d, c(0.025, 0.5, 0.975), names = FALSE)
+    data.frame(matrix_a = prs[k, 1], matrix_b = prs[k, 2], post_mean = mean(d),
+               post_lo = q[1], post_median = q[2], post_hi = q[3], n_draws = length(keep))
+  }))
+}
+
+lc_airm  <- airm_pairwise(lc_vcv_list)
+ui2_airm <- airm_pairwise(ui2_vcv_list)
+
+# plotting helpers (shared across Figures.R sections) --------------------
+
+tooth_strip  <- c(lc = "bold(C[1])", ui2 = "bold(I^2)")
+
+plain_names <- c("Evolutionary", "Modern humans", "Neandertals")
+
+tidy_taxon <- function(x) {
+  x <- gsub("_", " ", x)
+  x <- sub("^Homo sapiens$", "Modern humans", x)
+  x <- sub("^Neanderthals?$", "Neandertals", x)
+  sub("^evolutionary$", "Evolutionary", x)
+}
+
+taxon_pm <- function(x) ifelse(x %in% plain_names, sprintf('"%s"', x), sprintf('italic("%s")', x))
+
+axis_lab <- function(k) parse(text = taxon_pm(sub(".*___", "", k)))
+
+decile_labels <- paste0("Decile ", 3:10)
+
+vcv_mean_estimate <- function(vcv_list) {
+  data_list <- riemfactory(vcv_list, name = "spd")
+  x <- rbase.mean(data_list)
+  return(x$x)
+}
+
+matrix_to_long <- function(mat) {
+  df <- as.data.frame(mat)
+  colnames(df) <- 0:(ncol(mat) - 1)
+  df$row <- 0:(nrow(mat) - 1)
+  
+  tidyr::pivot_longer(df, -row, names_to = "col", values_to = "mean_val") |>
+    mutate(
+      col       = as.integer(col),
+      row_label = factor(decile_labels[row + 1], levels = decile_labels),
+      col_label = factor(decile_labels[col + 1], levels = decile_labels),
+      is_diag   = row_label == col_label
+    )
+}
+
+# Helper to build a heatmap so we're not retyping the whole ggplot call four times
+build_evoVCV <- function(mean_mat) {
+  evo_map <- matrix_to_long(mean_mat)
+  
+  ggplot(evo_map, aes(x = col_label, y = fct_rev(row_label), fill = mean_val)) +
+    geom_tile() +
+    geom_tile(data = subset(evo_map, is_diag), color = "black", linewidth = 1.5, fill = NA) +
+    geom_text(aes(label = round(mean_val, 2)), size = 3, color = "black") +
+    scale_fill_gradient(
+      low    = "white",
+      high   = "#a31e22",
+      limits = c(shared_min, shared_max)
+    ) +
+    labs(x = NULL, y = NULL, fill = "Mean") +
+    theme_minimal(base_family = "Georgia") +
+    theme(
+      legend.position = "none",
+      axis.text.x = element_text(angle = 45, hjust = 1),
+      panel.grid = element_blank()
+    )
+}
+
+expected_height <- function(n, bin_width) n * bin_width
+
+gamma_stat <- function(u, z) {
+  N <- length(u)
+  r <- findInterval(z, sort(u))
+  2 * min(pmin(pbinom(r, N, z),
+               pbinom(r - 1, N, z, lower.tail = FALSE)))
+}
+
+rank_hist_theme <- theme_minimal(base_family = "Georgia") +
+  theme(
+    panel.grid.minor = element_blank(),
+    axis.text.x      = element_text(size = 12),
+    plot.title       = element_text(size = 12, face = "bold", hjust = 0.5)
+  )
 
 # Rank uniform testing -------------------------------------
 # ranks  <- read.csv("/results/simulation_study/")

@@ -1,4 +1,4 @@
-source("Documents/GitHub/PerikymataPhylogenetics/scripts/Setup.R")
+source("~/Documents/GitHub/PerikymataPhylogenetics/scripts/Setup.R")
 
 output <- "figures/"
 
@@ -49,8 +49,6 @@ ggsave(paste0(output, "homoData.svg"), plot = p1, width = 7, height = 6)
 
 
 # Contraction figures ------------------------------------------------------
-tooth_strip  <- c(lc = "bold(C[1])", ui2 = "bold(I^2)")
-
 pp_pal <- brewer.pal(8, "Paired")
 taxon_colors <- c(
   "Evolutionary"     = "grey30",
@@ -64,22 +62,10 @@ taxon_colors <- c(
   "Pongo pygmaeus"   = pp_pal[8]
 )
 
-tidy_taxon <- function(x) {
-  x <- gsub("_", " ", x)
-  x <- sub("^Homo sapiens$", "Modern humans", x)
-  x <- sub("^Neanderthals?$", "Neandertals", x)
-  sub("^evolutionary$", "Evolutionary", x)
-}
-
-plain_names <- c("Evolutionary", "Modern humans", "Neandertals")
-taxon_pm <- function(x) ifelse(x %in% plain_names, sprintf('"%s"', x), sprintf('italic("%s")', x))
-
 bar_lab <- function(what = NULL, who) {
   taxon <- taxon_pm(who)
   if (is.null(what)) taxon else sprintf('paste("%s, ", %s)', what, taxon)
 }
-
-axis_lab <- function(k) parse(text = taxon_pm(sub(".*___", "", k)))
 
 add_key <- function(dat) {
   ord <- dat %>% distinct(code, group, sort_value) %>% arrange(code, sort_value)
@@ -362,29 +348,63 @@ for (i in species) {
 ui2_total <- ppc_table(ui2_ppc_pvalues)
 ui2_total
 
-# evo VCV, tree, tipmeans ---------------------------------------
 
-vcv_mean_estimate <- function(vcv_list) {
-  data_list <- riemfactory(vcv_list, name = "spd")
-  x <- rbase.mean(data_list)
-  return(x$x)
-}
+# VCV distance/CI ---------------------------------------------------------
 
-decile_labels <- paste0("Decile ", 3:10)
+airm_order <- tidy_taxon(names(lc_vcv_list))
 
-matrix_to_long <- function(mat) {
-  df <- as.data.frame(mat)
-  colnames(df) <- 0:(ncol(mat) - 1)
-  df$row <- 0:(nrow(mat) - 1)
-  
-  tidyr::pivot_longer(df, -row, names_to = "col", values_to = "mean_val") |>
+airm_dat <- bind_rows(
+  mutate(lc_airm,  code = "lc"),
+  mutate(ui2_airm, code = "ui2")
+) %>%
+  mutate(
+    row_taxon = tidy_taxon(matrix_a),
+    col_taxon = tidy_taxon(matrix_b),
+    label     = sprintf("%.2f (%.2f, %.2f)", post_mean, post_lo, post_hi)
+  )
+
+airm_limits <- range(airm_dat$post_mean)
+
+airm_panel <- function(code) {
+  dat <- filter(airm_dat, code == !!code)
+  taxa <- airm_order[airm_order %in% c(dat$row_taxon, dat$col_taxon)]
+  n <- length(taxa)
+  dat <- dat %>%
     mutate(
-      col       = as.integer(col),
-      row_label = factor(decile_labels[row + 1], levels = decile_labels),
-      col_label = factor(decile_labels[col + 1], levels = decile_labels),
-      is_diag   = row_label == col_label
+      row_taxon = factor(row_taxon, levels = rev(taxa[-n])),
+      col_taxon = factor(col_taxon, levels = taxa[-1]),
+      text_col  = ifelse(post_mean > airm_limits[1] + 0.7 * diff(airm_limits), "white", "black")
+    )
+  ggplot(dat, aes(x = col_taxon, y = row_taxon, fill = post_mean)) +
+    geom_tile(color = "white", linewidth = 0.8) +
+    geom_text(aes(label = label, color = text_col), size = 2.8, family = "Georgia") +
+    scale_color_identity() +
+    scale_fill_gradient(low = "white", high = "#a31e22", limits = airm_limits,
+                        name = "Posterior mean\nAIRM distance") +
+    scale_x_discrete(labels = axis_lab) +
+    scale_y_discrete(labels = axis_lab) +
+    labs(x = NULL, y = NULL, title = parse(text = tooth_strip[[code]])) +
+    theme_minimal(base_family = "Georgia") +
+    theme(
+      panel.grid  = element_blank(),
+      plot.title  = element_text(size = 12, hjust = 0.5),
+      axis.text.x = element_text(angle = 45, hjust = 1)
     )
 }
+
+airm_heatmap <- (airm_panel("lc") + airm_panel("ui2")) +
+  plot_layout(widths = c(8, 4), guides = "collect")
+airm_heatmap
+
+ggsave(paste0(output, "airmDistanceHeatmap.pdf"), plot = airm_heatmap,
+       width = 16, height = 7.5, device = cairo_pdf)
+
+
+# Overlap in LnL ----------------------------------------------------------
+
+
+
+# evo VCV, tree, tipmeans ---------------------------------------
 
 # Compute each group's Fréchet-mean evolutionary VCV matrix once
 lc_mean     <- vcv_mean_estimate(lc_vcv_list$evolutionary)
@@ -394,28 +414,6 @@ ui2_mean_sp <- vcv_mean_estimate(ui2_vcv_list_species_means$evolutionary)
 
 shared_max <- max(lc_mean, ui2_mean, lc_mean_sp, ui2_mean_sp)
 shared_min <- min(lc_mean, ui2_mean, lc_mean_sp, ui2_mean_sp)
-
-# Helper to build a heatmap so we're not retyping the whole ggplot call four times
-build_evoVCV <- function(mean_mat) {
-  evo_map <- matrix_to_long(mean_mat)
-  
-  ggplot(evo_map, aes(x = col_label, y = fct_rev(row_label), fill = mean_val)) +
-    geom_tile() +
-    geom_tile(data = subset(evo_map, is_diag), color = "black", linewidth = 1.5, fill = NA) +
-    geom_text(aes(label = round(mean_val, 2)), size = 3, color = "black") +
-    scale_fill_gradient(
-      low    = "white",
-      high   = "#a31e22",
-      limits = c(shared_min, shared_max)
-    ) +
-    labs(x = NULL, y = NULL, fill = "Mean") +
-    theme_minimal(base_family = "Georgia") +
-    theme(
-      legend.position = "none",
-      axis.text.x = element_text(angle = 45, hjust = 1),
-      panel.grid = element_blank()
-    )
-}
 
 ### LC full ###
 evoVCV_lc <- build_evoVCV(lc_mean)
@@ -487,49 +485,6 @@ ggsave(paste0(output, "treeMAPCombined.svg"), plot = combined, width = 28, heigh
 # SOM mean intraspecific VCV matrices -------------------------------------
 lc_vcv_list  <- readRDS(paste0(input, "lc/lc_dec3_10_vcv_extracted.RDS"))
 ui2_vcv_list <- readRDS(paste0(input, "ui2/ui2_dec3_10_no_pongo_vcv_extracted.RDS"))
-
-vcv_mean_estimate <- function(vcv_list) {
-  data_list <- riemfactory(vcv_list, name = "spd")
-  x <- rbase.mean(data_list)
-  return(x$x)
-}
-
-decile_labels <- paste0("Decile ", 3:10)
-
-matrix_to_long <- function(mat) {
-  df <- as.data.frame(mat)
-  colnames(df) <- 0:(ncol(mat) - 1)
-  df$row <- 0:(nrow(mat) - 1)
-  
-  tidyr::pivot_longer(df, -row, names_to = "col", values_to = "mean_val") |>
-    mutate(
-      col       = as.integer(col),
-      row_label = factor(decile_labels[row + 1], levels = decile_labels),
-      col_label = factor(decile_labels[col + 1], levels = decile_labels),
-      is_diag   = row_label == col_label
-    )
-}
-
-build_evoVCV <- function(mean_mat) {
-  evo_map <- matrix_to_long(mean_mat)
-  
-  ggplot(evo_map, aes(x = col_label, y = fct_rev(row_label), fill = mean_val)) +
-    geom_tile() +
-    geom_tile(data = subset(evo_map, is_diag), color = "black", linewidth = 1.5, fill = NA) +
-    geom_text(aes(label = round(mean_val, 2)), size = 3, color = "black") +
-    scale_fill_gradient(
-      low    = "white",
-      high   = "#a31e22",
-      limits = c(shared_min, shared_max)
-    ) +
-    labs(x = NULL, y = NULL, fill = "Mean") +
-    theme_minimal(base_family = "Georgia") +
-    theme(
-      legend.position = "none",
-      axis.text.x = element_text(angle = 45, hjust = 1),
-      panel.grid = element_blank()
-    )
-}
 
 intraTaxonOrder <- c(
   "Homo_sapiens",
@@ -1007,7 +962,6 @@ ggsave(
 )
 
 
-
 # simulation study figure -------------------------------------------------
 
 # Table #
@@ -1286,15 +1240,8 @@ alpha  <- 0.05
 stopifnot(all(table(ranks$parameter_label) == n_reps))
 stopifnot(all(ranks$normalized_rank >= 0), all(ranks$normalized_rank <= 1))
 bin_width <- 0.05
-expected_height <- function(n, bin_width) n * bin_width
 K <- 200
 z <- seq_len(K) / K
-gamma_stat <- function(u, z) {
-  N <- length(u)
-  r <- findInterval(z, sort(u))
-  2 * min(pmin(pbinom(r, N, z),
-               pbinom(r - 1, N, z, lower.tail = FALSE)))
-}
 g5 <- bayesplot:::adjust_gamma(N = n_reps, L = 1, K = K, prob = 1 - alpha)
 cat(sprintf("gamma_5 = %.4e   (N = %d, K = %d, prob = %.2f)\n",
             g5, n_reps, K, 1 - alpha))
@@ -1369,13 +1316,6 @@ rank_ci_dat <- rank_param_groups %>%
     band_lo  = qbinom(alpha / 2,     N_pooled, bin_width),
     band_hi  = qbinom(1 - alpha / 2, N_pooled, bin_width),
     band_mid = expected_height(N_pooled, bin_width)
-  )
-
-rank_hist_theme <- theme_minimal(base_family = "Georgia") +
-  theme(
-    panel.grid.minor = element_blank(),
-    axis.text.x      = element_text(size = 12),
-    plot.title       = element_text(size = 12, face = "bold", hjust = 0.5)
   )
 
 evoPanel <- ggplot() +
@@ -1481,15 +1421,8 @@ makeRunkFig <- function(fp){
   stopifnot(all(table(ranks$parameter_label) == n_reps))
   stopifnot(all(ranks$normalized_rank >= 0), all(ranks$normalized_rank <= 1))
   bin_width <- 0.05
-  expected_height <- function(n, bin_width) n * bin_width
   K <- 200
   z <- seq_len(K) / K
-  gamma_stat <- function(u, z) {
-    N <- length(u)
-    r <- findInterval(z, sort(u))
-    2 * min(pmin(pbinom(r, N, z),
-                 pbinom(r - 1, N, z, lower.tail = FALSE)))
-  }
   g5 <- bayesplot:::adjust_gamma(N = n_reps, L = 1, K = K, prob = 1 - alpha)
   cat(sprintf("gamma_5 = %.4e   (N = %d, K = %d, prob = %.2f)\n",
               g5, n_reps, K, 1 - alpha))
@@ -1562,13 +1495,6 @@ makeRunkFig <- function(fp){
       band_lo  = qbinom(alpha / 2,     N_pooled, bin_width),
       band_hi  = qbinom(1 - alpha / 2, N_pooled, bin_width),
       band_mid = expected_height(N_pooled, bin_width)
-    )
-  
-  rank_hist_theme <- theme_minimal(base_family = "Georgia") +
-    theme(
-      panel.grid.minor = element_blank(),
-      axis.text.x      = element_text(size = 12),
-      plot.title       = element_text(size = 12, face = "bold", hjust = 0.5)
     )
   
   evoPanel <- ggplot() +
