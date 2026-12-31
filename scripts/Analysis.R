@@ -1,4 +1,4 @@
-source("scripts/Setup.R")
+source("Documents/GitHub/PerikymataPhylogenetics/scripts/Setup.R")
 
 # Rank uniform test -------------------------------------------------------
 n_reps <- n_distinct(ranks$replicate_id)
