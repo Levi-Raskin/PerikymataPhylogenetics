@@ -360,7 +360,7 @@ airm_dat <- bind_rows(
   mutate(
     row_taxon = tidy_taxon(matrix_a),
     col_taxon = tidy_taxon(matrix_b),
-    label     = sprintf("%.2f (%.2f, %.2f)", post_mean, post_lo, post_hi)
+    label     = sprintf("%.2f\n(%.2f, %.2f)", post_mean, post_lo, post_hi)
   )
 
 airm_limits <- range(airm_dat$post_mean)
@@ -377,18 +377,22 @@ airm_panel <- function(code) {
     )
   ggplot(dat, aes(x = col_taxon, y = row_taxon, fill = post_mean)) +
     geom_tile(color = "white", linewidth = 0.8) +
-    geom_text(aes(label = label, color = text_col), size = 2.8, family = "Georgia") +
+    geom_text(aes(label = label, color = text_col), size = 5, lineheight = 0.9, family = "Georgia") +
     scale_color_identity() +
     scale_fill_gradient(low = "white", high = "#a31e22", limits = airm_limits,
                         name = "Posterior mean\nAIRM distance") +
     scale_x_discrete(labels = axis_lab) +
     scale_y_discrete(labels = axis_lab) +
     labs(x = NULL, y = NULL, title = parse(text = tooth_strip[[code]])) +
-    theme_minimal(base_family = "Georgia") +
+    theme_minimal(base_family = "Georgia", base_size = 16) +
     theme(
-      panel.grid  = element_blank(),
-      plot.title  = element_text(size = 12, hjust = 0.5),
-      axis.text.x = element_text(angle = 45, hjust = 1)
+      panel.grid        = element_blank(),
+      plot.title        = element_text(size = 22, hjust = 0.5),
+      axis.text.x       = element_text(size = 16, angle = 45, hjust = 1),
+      axis.text.y       = element_text(size = 16),
+      legend.title      = element_text(size = 15),
+      legend.text       = element_text(size = 14),
+      legend.key.height = unit(1.6, "cm")
     )
 }
 
@@ -397,90 +401,104 @@ airm_heatmap <- (airm_panel("lc") + airm_panel("ui2")) +
 airm_heatmap
 
 ggsave(paste0(output, "airmDistanceHeatmap.pdf"), plot = airm_heatmap,
-       width = 16, height = 7.5, device = cairo_pdf)
-
-
-# Overlap in LnL ----------------------------------------------------------
-
-
+       width = 22, height = 10, device = cairo_pdf)
 
 # evo VCV, tree, tipmeans ---------------------------------------
+evo_models <- list(
+  lc  = list(sm     = lc_vcv_list_species_means$evolutionary,
+             shared = lc_vcv_list_shared$evolutionary,
+             full   = lc_vcv_list$evolutionary),
+  ui2 = list(sm     = ui2_vcv_list_species_means$evolutionary,
+             shared = ui2_vcv_list_shared$evolutionary,
+             full   = ui2_vcv_list$evolutionary)
+)
+evo_model_names <- c(sm = "Species means", shared = "Shared VCV", full = "Full model")
 
-# Compute each group's Fréchet-mean evolutionary VCV matrix once
-lc_mean     <- vcv_mean_estimate(lc_vcv_list$evolutionary)
-ui2_mean    <- vcv_mean_estimate(ui2_vcv_list$evolutionary)
-lc_mean_sp  <- vcv_mean_estimate(lc_vcv_list_species_means$evolutionary)
-ui2_mean_sp <- vcv_mean_estimate(ui2_vcv_list_species_means$evolutionary)
+evo_summarise <- function(vcv_list) {
+  p <- nrow(vcv_list[[1]])
+  draws <- vapply(vcv_list, as.vector, numeric(p * p))
+  q <- apply(draws, 1, quantile, probs = c(0.025, 0.975), names = FALSE)
+  list(mean = vcv_mean_estimate(vcv_list), lo = matrix(q[1, ], p), hi = matrix(q[2, ], p))
+}
+evo_sum <- parallel::mclapply(
+  unlist(evo_models, recursive = FALSE), evo_summarise,
+  mc.cores = min(6, max(1, parallel::detectCores() - 1))
+)
+stopifnot(!any(vapply(evo_sum, inherits, logical(1), "try-error")))
 
-shared_max <- max(lc_mean, ui2_mean, lc_mean_sp, ui2_mean_sp)
-shared_min <- min(lc_mean, ui2_mean, lc_mean_sp, ui2_mean_sp)
+evo_limits <- range(unlist(lapply(evo_sum, `[[`, "mean")))
 
-### LC full ###
-evoVCV_lc <- build_evoVCV(lc_mean)
-evoVCV_lc
+evo_heatmap <- function(s, title) {
+  dat <- matrix_to_long(s$mean) %>%
+    left_join(transmute(matrix_to_long(s$lo), row, col, lo = mean_val), by = c("row", "col")) %>%
+    left_join(transmute(matrix_to_long(s$hi), row, col, hi = mean_val), by = c("row", "col")) %>%
+    mutate(
+      txt_col = ifelse(mean_val > evo_limits[1] + 0.65 * diff(evo_limits), "white", "black"),
+      ci      = sprintf("(%.2f, %.2f)", round(lo, 2) + 0, round(hi, 2) + 0)
+    )
+  ggplot(dat, aes(x = col_label, y = fct_rev(row_label), fill = mean_val)) +
+    geom_tile() +
+    geom_tile(data = subset(dat, is_diag), color = "black", linewidth = 1.5, fill = NA) +
+    geom_text(aes(label = sprintf("%.2f", round(mean_val, 2) + 0), color = txt_col),
+              size = 9, nudge_y = 0.16, family = "Georgia") +
+    geom_text(aes(label = ci, color = txt_col),
+              size = 4.4, nudge_y = -0.27, family = "Georgia") +
+    scale_color_identity() +
+    scale_fill_gradient(low = "white", high = "#a31e22", limits = evo_limits) +
+    labs(x = NULL, y = NULL, title = parse(text = title)) +
+    theme_minimal(base_family = "Georgia", base_size = 16) +
+    theme(
+      legend.position = "none",
+      plot.title      = element_text(size = 20, hjust = 0.5),
+      axis.text.x     = element_text(size = 17, angle = 45, hjust = 1),
+      axis.text.y     = element_text(size = 17),
+      panel.grid      = element_blank()
+    )
+}
 
-#tree
+evo_panel <- function(code, m) {
+  evo_heatmap(evo_sum[[paste(code, m, sep = ".")]],
+              sprintf('%s*", %s"', tooth_strip[[code]], evo_model_names[[m]]))
+}
+evo_panels <- lapply(c(lc = "lc", ui2 = "ui2"), function(code)
+  lapply(names(evo_model_names), function(m) evo_panel(code, m)))
+
+### Trees ###
 plottree_lc <- ape::read.tree(file = "/Users/levir/Documents/GitHub/PerikymataPhylogenetics/data/tree.txt")
 plottree_lc$tip.label <- gsub("_", " ", plottree_lc$tip.label)
 plottree_lc$tip.label <- gsub("Homo sapiens", "Modern humans", plottree_lc$tip.label)
-treeplot_lc <- ggtree(plottree_lc) + 
-  geom_tiplab(aes(fontface = ifelse(label %in% c("Modern humans", "Neanderthal"), 2, 4)), family = "Georgia") +
+plottree_lc$tip.label <- gsub("Neanderthal", "Neandertal", plottree_lc$tip.label)
+treeplot_lc <- ggtree(plottree_lc) +
+  geom_tiplab(aes(fontface = ifelse(label %in% c("Modern humans", "Neandertal"), 2, 4)), family = "Georgia") +
   hexpand(0.55)
 treeplot_lc <- ggtree::rotate(treeplot_lc, 12)
 treeplot_lc <- ggtree::rotate(treeplot_lc, 14)
 treeplot_lc
 
-lcHominins <- (evoVCV_lc + treeplot_lc) + plot_layout(widths = c(1, 1))
-lcHominins
-
-### LC wo intra (species means) ###
-evoVCV_lc_sp <- build_evoVCV(lc_mean_sp)
-evoVCV_lc_sp
-
-treeplot_lc_sp <- treeplot_lc  # same tree/rotation as above
-
-lcHominins_species <- (evoVCV_lc_sp + treeplot_lc_sp) + plot_layout(widths = c(1, 1))
-lcHominins_species
-
-### UI2 ###
-evoVCV_ui2 <- build_evoVCV(ui2_mean)
-evoVCV_ui2
-
 plottree_ui2 <- ape::read.tree(file = "/Users/levir/Documents/GitHub/PerikymataPhylogenetics/data/tree.txt")
 plottree_ui2 <- keep.tip(plottree_ui2, c("Neanderthal", "Homo_sapiens", "Pan_paniscus", "Pan_troglodytes"))
 plottree_ui2$tip.label <- gsub("_", " ", plottree_ui2$tip.label)
-treeplot_ui2 <- ggtree(plottree_ui2) + 
-  geom_tiplab(aes(fontface = ifelse(label %in% c("Modern humans", "Neanderthal"), 2, 4)), family = "Georgia") +
+plottree_ui2$tip.label <- gsub("Homo sapiens", "Modern humans", plottree_ui2$tip.label)
+plottree_ui2$tip.label <- gsub("Neanderthal", "Neandertal", plottree_ui2$tip.label)
+treeplot_ui2 <- ggtree(plottree_ui2) +
+  geom_tiplab(aes(fontface = ifelse(label %in% c("Modern humans", "Neandertal"), 2, 4)), family = "Georgia") +
   hexpand(0.55)
 treeplot_ui2 <- ggtree::rotate(treeplot_ui2, 5)
 treeplot_ui2
 
-ui2 <- (evoVCV_ui2 + treeplot_ui2) + plot_layout(widths = c(1, 1))
-ui2
-
-### UI2 species means ###
-evoVCV_ui2_sp <- build_evoVCV(ui2_mean_sp)
-evoVCV_ui2_sp
-
-treeplot_ui2_sp <- treeplot_ui2  # same pruned tree/rotation as above
-
-ui2_species_means <- (evoVCV_ui2_sp + treeplot_ui2_sp) + plot_layout(widths = c(1, 1))
-ui2_species_means
-
-### Combine as one flat grid — avoids nested-patchwork width bugs ###
+### Combine as one flat grid ###
 combined <- wrap_plots(
-  evoVCV_lc,     treeplot_lc,
-  evoVCV_lc_sp,  treeplot_lc_sp,
-  evoVCV_ui2,    treeplot_ui2,
-  evoVCV_ui2_sp, treeplot_ui2_sp,
+  c(evo_panels$lc,  list(treeplot_lc),
+    evo_panels$ui2, list(treeplot_ui2)),
   ncol = 4, nrow = 2,
-  widths  = rep(1, 4),
+  widths  = c(1, 1, 1, 0.7),
   heights = c(1, 1)
 )
 combined
 
-ggsave(paste0(output, "treeMAPCombined.svg"), plot = combined, width = 28, height = 12)
-
+ggsave(paste0(output, "treeMAPCombined.pdf"), 
+        plot = combined, width = 40, height = 20,
+        device = cairo_pdf)
 
 # SOM mean intraspecific VCV matrices -------------------------------------
 lc_vcv_list  <- readRDS(paste0(input, "lc/lc_dec3_10_vcv_extracted.RDS"))

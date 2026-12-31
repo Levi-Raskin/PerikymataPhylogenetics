@@ -134,7 +134,6 @@ report_ppc(ui2_ppc_pvalues, "UI2")
 
 # Misc --------------------------------------------------------------------
 
-
 lc_posterior <- as.data.frame(fread(paste0(input, "/lc/lc_dec3_10.tsv")))
 lc_posterior <- lc_posterior[round(0.1 * nrow(lc_posterior)):nrow(lc_posterior), ]
 lc_posterior_species_means <- as.data.frame(fread(paste0(input, "lc/lc_dec3_10_species_means.tsv")))

@@ -127,6 +127,8 @@ lc_vcv_list                <- readRDS(paste0(input, "lc/lc_dec3_10_vcv_extracted
 ui2_vcv_list               <- readRDS(paste0(input, "ui2/ui2_dec3_10_no_pongo_vcv_extracted.RDS"))
 lc_vcv_list_species_means  <- readRDS(paste0(input, "lc/lc_dec3_10_vcv_extracted_species_means.RDS"))
 ui2_vcv_list_species_means <- readRDS(paste0(input, "ui2/ui2_dec3_10_no_pongo_vcv_extracted_species_means.RDS"))
+lc_vcv_list_shared  <- readRDS(paste0(input, "lc/lc_dec3_10_shared_vcv_extracted.RDS"))
+ui2_vcv_list_shared <- readRDS(paste0(input, "ui2/ui2_dec3_10_no_pongo_shared_vcv_extracted.RDS"))
 
 airm_distance <- function(A, B) {
   L <- t(chol(A))
